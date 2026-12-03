@@ -380,9 +380,9 @@ def policy_specs(value, repo, workflow, warn):
     the policy's own order (each key where it first appears among the matching entries, in document
     order), each key's spec taken from its most specific matching entry (`policy_precedence`). Specs are
     returned as written (validated by `apply_policy`). Missing, unparsable, not version 1 or without a
-    `jobs` object: {} and one warning (the workflow's input decides alone, exactly as before)."""
+    `jobs` object: {} and one warning (the workflow's input decides alone, exactly as before). Not set:
+    {} with no warning (the org without a policy, the normal state: a warning on every run is noise)."""
     if value is None or (isinstance(value, str) and not value.strip()):
-        warn("pick-runners: the PICK_POLICY variable is not set: the workflow's jobs input decides alone")
         return {}
     try:
         doc = json.loads(value)

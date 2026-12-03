@@ -53,8 +53,8 @@ change is needed.
 - **Merge**: the `jobs:` input stays the default. A policy key the input has REPLACES that key's
   spec (in its place in the priority order); a key the input lacks is ADDED after the input's keys,
   in the policy's own order; `github` removes the key from the plan (and its `~` followers).
-- **Failure**: a missing, unparsable or other-version `PICK_POLICY` decides exactly as without it,
-  with one warning. An invalid spec: that key keeps the input's spec (or is left out), with a warning
+- **Failure**: an unset `PICK_POLICY` is the normal state of an org without a policy (no warning);
+  an unparsable or other-version one decides exactly as without it, with one warning. An invalid spec: that key keeps the input's spec (or is left out), with a warning
   naming it; the other keys still apply.
 - **Transparency**: the step summary's `spec` column and each `pick-runners decision` line's `from`
   say whether a key's spec came from the `workflow` or the `policy`; the `policy` output is the JSON

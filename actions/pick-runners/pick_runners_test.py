@@ -2040,15 +2040,16 @@ class PolicyTest(unittest.TestCase):
 
     def test_a_bad_document_decides_as_before_with_one_warning(self):
         base, base_rows, _, _ = run(policy_env("a=linux-x64 b=linux-x64", None, self.H1, RUNNER_LINUX_X64=LINUX))
-        for doc in (None, "", "not json", "[]", json.dumps({"v": 2, "jobs": {}}), json.dumps({"v": True, "jobs": {}}),
+        for doc in ("not json", "[]", json.dumps({"v": 2, "jobs": {}}), json.dumps({"v": True, "jobs": {}}),
                     json.dumps({"v": 1}), json.dumps({"v": 1, "jobs": []})):
             plan, rows, _, warnings = run(policy_env("a=linux-x64 b=linux-x64", doc, self.H1, RUNNER_LINUX_X64=LINUX))
             self.assertEqual((plan, rows), (base, base_rows), doc)
             self.assertEqual(len([w for w in warnings if "PICK_POLICY" in w]), 1, (doc, warnings))
             self.assertEqual(pr.LAST["policy"], {})
             self.assertEqual(pr.LAST["sources"], {"a": "workflow", "b": "workflow"})
-        self.assertTrue(any("not set" in w for w in run(policy_env("a=linux-x64", None, self.H1,
-                                                                   RUNNER_LINUX_X64=LINUX))[3]))
+        # not set at all: the normal state of an org without a policy, so no warning
+        self.assertEqual([w for w in run(policy_env("a=linux-x64", None, self.H1,
+                                                    RUNNER_LINUX_X64=LINUX))[3] if "PICK_POLICY" in w], [])
 
     def test_a_bad_spec_falls_back_for_that_key_only(self):
         specs = {"a": "nope-pool", "b": "linux-x64@", "c": 5, "new": "windows-x64+0g", "bad key": "linux-x64",
@@ -2123,7 +2124,7 @@ class PolicyTest(unittest.TestCase):
         lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
         self.assertEqual(json.loads(lines["policy"]), {})
         self.assertEqual(json.loads(lines["plan"]), {"a": ours(WIN), "b": "windows-latest"})
-        self.assertEqual(out.stderr.count("::warning::pick-runners: the PICK_POLICY variable is not set"), 1)
+        self.assertNotIn("PICK_POLICY", out.stderr)
         self.assertNotIn("::error", out.stderr)
 
 
