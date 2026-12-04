@@ -16,7 +16,10 @@ inputs:
       overflow ubuntu-24.04-arm, or the job's own @ubuntu-22.04-arm), linux-arm64-desktop.
     required: true
   vars:
-    description: "The workflow's `toJSON(vars)` (the RUNNER_* pool variables and DENEXT_POOL_HEALTH)."
+    description: >-
+      The workflow's `toJSON(vars)`: the RUNNER_* pool variables, DENEXT_POOL_HEALTH and the optional
+      PICK_POLICY (the org's runner policy: per repository, workflow file and job key, a spec that replaces
+      or adds to `jobs`, or `github` / `github:<image>`; see README.md).
     required: true
   token:
     description: "A token with `actions: read` on this repository (its queued and running jobs)."
@@ -43,7 +46,7 @@ outputs:
     description: '{key: runs-on} as JSON; a job reads `fromJSON(needs.<picker>.outputs.plan).<key>`.'
     value: ${{ steps.pick.outputs.plan }}
   hosted:
-    description: "The keys on GitHub's images, as a JSON array."
+    description: "The keys on GitHub's images (those PICK_POLICY's `github` left out of the plan included), as a JSON array."
     value: ${{ steps.pick.outputs.hosted }}
   free:
     description: '{label: free slots} before this run, as JSON (for a planner that allocates itself).'
@@ -54,6 +57,9 @@ outputs:
   saturated:
     description: "GitHub image families (macos, windows, ubuntu) whose queue was saturated, as a JSON array: their jobs waited for our busy pool."
     value: ${{ steps.pick.outputs.saturated }}
+  policy:
+    description: '{key: spec} of the keys PICK_POLICY decided (replaced, added or sent to GitHub), as JSON; `{}` when none.'
+    value: ${{ steps.pick.outputs.policy }}
   tripwire:
     description: >-
       Jobs sent to GitHub although our healthy pool's expected wait was within the threshold, as JSON (each with the

@@ -72,6 +72,25 @@ Inputs (environment; the action maps its inputs onto these):
   fleet scheduler hands a same-repo pull_request) decides where a same-repo
   pull request's jobs may go: a pool whose label it leaves out sends them to
   GitHub, and so does every pool while it is missing (see `pr_labels`).
+- PICK_POLICY (in PICK_VARS: the org variable, no workflow change needed): the
+  runner policy kept outside the repositories (the fleet and its Fleet app
+  write it), JSON of schema version 1:
+
+      {"v": 1, "jobs": {"<owner/repo or glob>": {"<workflow file or glob, or *>":
+                                                 {"<job key>": "<spec>"}}}}
+
+  A spec is PICK_JOBS's right-hand side (`pool`, `pool@image`, `pool!`,
+  `~other`, `+Ng`), or `github` (the job takes the GitHub image the workflow
+  gives as its fallback: the plan leaves the key out) or `github:<image>` (the
+  plan names that GitHub image). The repository is GITHUB_REPOSITORY, the
+  workflow the run's workflow FILE name from GITHUB_WORKFLOW_REF (never the
+  display name; see `workflow_file`); `*` globs, case-insensitive. Of the
+  entries that match, the most specific decides each key (`policy_precedence`).
+  PICK_JOBS stays the default: a policy key replaces that key's spec, a key
+  PICK_JOBS lacks is added after its keys (in the policy's own order), and
+  `github` removes the key (see `apply_policy`). Missing, unparsable or of
+  another version: PICK_JOBS alone decides, with one warning; an invalid spec:
+  that key keeps PICK_JOBS's spec (or is left out), with a warning naming it.
 - PICK_MAX_WAIT (optional): the per-family thresholds in minutes, any subset of
   `linux=10 windows=15 macos=20` (DEFAULT_MAX_WAIT); 0 restores the free-slot-only rule.
   A family that is off (`github_off`) never goes to GitHub whatever the wait.
@@ -88,7 +107,7 @@ Inputs (environment; the action maps its inputs onto these):
   GITHUB_RUN_ATTEMPT, GITHUB_API_URL, GITHUB_EVENT_NAME, GITHUB_EVENT_PATH.
 
 Output (stdout, `$GITHUB_OUTPUT` lines): `plan=<JSON>`, `hosted=<JSON list of
-the keys on GitHub>`, `free=<JSON {label: free slots before this run}>`,
+the keys on GitHub, those PICK_POLICY's `github` left out of the plan included>`, `free=<JSON {label: free slots before this run}>`,
 `blocked=<JSON list of the labels that take no job at all: unhealthy, paused,
 unlisted or stalled in the previous attempt>` (a planner must never make a job
 wait on one of those, macOS cap or not), `saturated=<JSON list of the GitHub
@@ -96,8 +115,10 @@ image families (macos, windows, ubuntu) that were saturated: a job of theirs
 waits for our busy pool instead of joining GitHub's queue>`, `tripwire=<JSON list
 of {key, pool, label, wait, threshold, repo, run_id, attempt, numbers} for each job
 sent to GitHub while its healthy pool's expected wait was within the threshold (or
-by the picker-error fallback; never a job the spill bound sent there)>`. A decision table (each job's pool, expected wait,
-threshold and verdict), one `pick-runners decision <JSON>` line per job, and an
+by the picker-error fallback; never a job the spill bound sent there)>`, `policy=<JSON
+{key: spec} of the keys PICK_POLICY decided, {} when none>`. A decision table (each job's pool, expected wait,
+threshold, verdict and whether its spec came from the workflow or the policy), one
+`pick-runners decision <JSON>` line per job (its `from`: "workflow" | "policy"), and an
 `::error title=pick-runners tripwire::` annotation per tripwire go to stderr (and
 the table to the step summary, through the action).
 
@@ -316,6 +337,152 @@ def parse_jobs(text):
             }
         )
     return jobs, errors
+
+
+# ---- the runner policy (PICK_POLICY) -----------------------------------------
+
+POLICY_VERSION = 1
+POLICY_KEY = re.compile(r"^[A-Za-z0-9_.-]+$")
+POLICY_GITHUB = re.compile(r"^github(?::(?P<image>[A-Za-z0-9._-]+))?$")
+
+
+def workflow_file(env):
+    """This run's workflow FILE name ("ci.yml") from GITHUB_WORKFLOW_REF, or "". Never the display name
+    (GITHUB_WORKFLOW), which a workflow may rename at will. A job of a reusable workflow sees its
+    caller's ref, so the caller's file is the one matched."""
+    return workflow_path(env).rsplit("/", 1)[-1]
+
+
+def _specificity(pattern):
+    """2 for an exact name (no `*`), 1 for a glob with literal text (`Brainwires/*`, `ci*.yml`), 0 for
+    a bare `*`."""
+    if "*" not in pattern:
+        return 2
+    return 1 if pattern.strip("*") else 0
+
+
+def policy_precedence(repo_pattern, workflow_pattern, repo, workflow):
+    """How specific one PICK_POLICY entry (`jobs.<repo_pattern>.<workflow_pattern>`) is for this run's
+    repository and workflow file, as a tuple that compares higher for the more specific entry, or None
+    when it does not match. THE precedence rule, per job key: the repository's pattern counts first
+    (an exact owner/repo over a glob, a glob with text over a bare `*`), then the workflow's (an exact
+    file name over a glob, a glob over `*`). Two matching entries of the same rank: the first in the
+    document wins."""
+    if not isinstance(repo_pattern, str) or not isinstance(workflow_pattern, str):
+        return None
+    if not _glob(repo_pattern, repo or "") or not _glob(workflow_pattern, workflow or ""):
+        return None
+    return (_specificity(repo_pattern), _specificity(workflow_pattern))
+
+
+def policy_specs(value, repo, workflow, warn):
+    """{key: spec} from PICK_POLICY (the raw variable) for this run's repository and workflow file, in
+    the policy's own order (each key where it first appears among the matching entries, in document
+    order), each key's spec taken from its most specific matching entry (`policy_precedence`). Specs are
+    returned as written (validated by `apply_policy`). Missing, unparsable, not version 1 or without a
+    `jobs` object: {} and one warning (the workflow's input decides alone, exactly as before). Not set:
+    {} with no warning (the org without a policy, the normal state: a warning on every run is noise)."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return {}
+    try:
+        doc = json.loads(value)
+    except (TypeError, ValueError):
+        warn("pick-runners: PICK_POLICY is not JSON: ignored, the workflow's jobs input decides alone")
+        return {}
+    v = doc.get("v") if isinstance(doc, dict) else None
+    if isinstance(v, bool) or v != POLICY_VERSION or not isinstance(doc.get("jobs"), dict):
+        warn(f"pick-runners: PICK_POLICY is not a version-{POLICY_VERSION} policy with a `jobs` object:"
+             " ignored, the workflow's jobs input decides alone")
+        return {}
+    best, order = {}, []  # key -> (rank, spec)
+    for rp, workflows in doc["jobs"].items():
+        if not isinstance(workflows, dict):
+            warn(f"pick-runners: PICK_POLICY's entry {rp!r} is not an object: ignored")
+            continue
+        for wp, specs in workflows.items():
+            rank = policy_precedence(rp, wp, repo, workflow)
+            if rank is None:
+                continue
+            if not isinstance(specs, dict):
+                warn(f"pick-runners: PICK_POLICY's entry {rp!r} / {wp!r} is not an object: ignored")
+                continue
+            for key, spec in specs.items():
+                if key not in best:
+                    order.append(key)
+                if key not in best or rank > best[key][0]:
+                    best[key] = (rank, spec)
+    return {k: best[k][1] for k in order}
+
+
+def parse_policy_spec(key, spec):
+    """One PICK_POLICY spec as a job dict (as `parse_jobs` makes them, plus `github`: the GitHub image
+    of `github:<image>`, "" for a bare `github`, None otherwise), or None when it is not valid: the
+    PICK_JOBS grammar, `github`, or `github:<image>` naming a GitHub image (GITHUB_IMAGE)."""
+    if not isinstance(key, str) or not POLICY_KEY.match(key) or not isinstance(spec, str):
+        return None
+    spec = spec.strip()
+    m = POLICY_GITHUB.match(spec)
+    if m:
+        image = m.group("image")
+        if image is not None and not GITHUB_IMAGE.match(image):
+            return None
+        return {"key": key, "pool": None, "image": image, "mem": None, "pinned": False, "follow": None,
+                "github": image or ""}
+    jobs, bad = parse_jobs(f"{key}={spec}")
+    if bad or len(jobs) != 1:
+        return None
+    return dict(jobs[0], github=None)
+
+
+def apply_policy(jobs, specs, warn):
+    """Merge PICK_POLICY's `specs` ({key: spec}, `policy_specs`) into PICK_JOBS's parsed `jobs`, the
+    default. Returns (jobs, sources, decided, removed):
+
+    - a policy key PICK_JOBS has REPLACES that key's spec, in its place;
+    - a policy key PICK_JOBS lacks is ADDED after PICK_JOBS's keys, in the policy's order;
+    - `github` REMOVES the key from the jobs (so from the plan: the job takes its workflow's fallback
+      image), and with it every follower (`~key`) of a removed key;
+    - an invalid spec is skipped with a warning naming the key: the key keeps PICK_JOBS's spec, or is
+      left out when PICK_JOBS lacks it.
+
+    `sources` is {key: "workflow" | "policy"} for every key (removed ones included), `decided` {key:
+    spec} of the keys the policy decided (the `policy` output), `removed` {key: why} of the keys left
+    out of the plan."""
+    have = {j["key"] for j in jobs}
+    parsed = {}
+    for key, spec in specs.items():
+        job = parse_policy_spec(key, spec)
+        if job is None:
+            fallback = "the workflow's spec applies" if key in have else "the key is left out"
+            warn(f"pick-runners: PICK_POLICY's spec for {key!r} ({spec!r}) is not valid: {fallback}")
+            continue
+        parsed[key] = job
+    out, sources, gone = [], {}, []
+    for j in jobs:
+        new = parsed.get(j["key"])
+        sources[j["key"]] = "workflow" if new is None else "policy"
+        if new is not None and new["github"] == "":
+            gone.append(j["key"])
+        else:
+            out.append(new or j)
+    for key, new in parsed.items():
+        if key in have:
+            continue
+        sources[key] = "policy"
+        if new["github"] == "":
+            gone.append(key)
+        else:
+            out.append(new)
+    removed = {k: "PICK_POLICY: github (the workflow's fallback GitHub image)" for k in gone}
+    while True:
+        more = [j for j in out if j["follow"] in removed and j["key"] not in removed]
+        if not more:
+            break
+        for j in more:
+            removed[j["key"]] = f"follows {j['follow']}, which PICK_POLICY sends to GitHub (the workflow's fallback image)"
+    out = [j for j in out if j["key"] not in removed]
+    decided = {k: specs[k].strip() for k in parsed}
+    return out, sources, decided, removed
 
 
 # ---- the fleet's state -------------------------------------------------------
@@ -1041,7 +1208,8 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
       estimate spills only on the expected wait.
 
     `mem` is {pool name: GB} (`mem_capacity`; POOL_MEM_GB for a pool it leaves out). Followers copy
-    their target. Each row's `why` names the pool, the expected wait and the threshold. `records`, a
+    their target. A job of PICK_POLICY's `github:<image>` (`apply_policy`) takes that image in its turn
+    (a macOS one counts against the macOS cap). Each row's `why` names the pool, the expected wait and the threshold. `records`, a
     dict when given, gets {key: {pool, label, wait (minutes, None when not measured), source ("live":
     the fleet's per-slot ETAs, "table": POOL_JOB_MINUTES; None when not measured), threshold, eligible
     (our pool in use, healthy, the job fits: GitHub only past the threshold), spill (`spill_estimate`'s
@@ -1134,9 +1302,15 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
     for job in jobs:
         if job["follow"] or job["pinned"]:
             continue
+        key = job["key"]
+        if job.get("github"):
+            # PICK_POLICY's `github:<image>`: that GitHub image, whatever our pools say
+            if image_family(job["github"]) == "macos":
+                hosted_macos += 1
+            plan[key], rows[key] = job["github"], ("-", "GitHub", f"PICK_POLICY names GitHub's {job['github']}")
+            continue
         p = pools[job["pool"]]
         image = job["image"] or p.image
-        key = job["key"]
         family = image_family(image)
         fname = FAMILY_NAME.get(family or image_family(p.image), "linux")
         limit = thresholds.get(fname, 0)
@@ -1284,6 +1458,9 @@ def fallback_plan(jobs, pools, fork_pr, pr_refused=None):
     plan = {}
     for job in jobs:
         if job["follow"]:
+            continue
+        if job.get("github"):
+            plan[job["key"]] = job["github"]
             continue
         p = pools[job["pool"]]
         ours_ok = not fork_pr and p.label.lower() not in (pr_refused or {})
@@ -1514,7 +1691,9 @@ def same_repo_pr_refused(env, pools, value, now, fork_pr):
 # Side output of the latest pick() (kept out of its return value): `decisions` {key: record} (see
 # `allocate`'s `records`, with the pool's numbers at pick time) and `tripwire` (`tripwires`, each with
 # the run and those numbers, plus any job the picker-error fallback sent to GitHub from a pool in use).
-LAST = {"blocked": [], "saturated": {}, "decisions": {}, "tripwire": []}
+# `sources` {key: "workflow" | "policy"}, `policy` {key: spec} of the keys PICK_POLICY decided and
+# `removed` {key: why} of the keys it left out of the plan (`apply_policy`).
+LAST = {"blocked": [], "saturated": {}, "decisions": {}, "tripwire": [], "sources": {}, "policy": {}, "removed": {}}
 
 
 def pool_numbers(label, health, counts):
@@ -1537,6 +1716,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
          clock=time.monotonic):
     """(plan, rows, free) for the environment `env` (see the module docstring)."""
     LAST["blocked"], LAST["saturated"], LAST["decisions"], LAST["tripwire"] = [], {}, {}, []
+    LAST["sources"], LAST["policy"], LAST["removed"] = {}, {}, {}
     run_ref = {"repo": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""),
                "attempt": env.get("GITHUB_RUN_ATTEMPT", "1")}
     now = time.time() if now is None else now
@@ -1550,6 +1730,12 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
     except ValueError:
         warn("pick-runners: PICK_VARS is not toJSON(vars); every pool is off")
         variables = {}
+    jobs, sources, decided, removed = apply_policy(
+        jobs, policy_specs(variables.get("PICK_POLICY"), env.get("GITHUB_REPOSITORY", ""), workflow_file(env), warn),
+        warn)
+    LAST["sources"], LAST["policy"], LAST["removed"] = sources, decided, removed
+    # the keys PICK_POLICY left out of the plan: a row each, for the table
+    gone_rows = [(k, "-", "GitHub", why, None) for k, why in removed.items()]
     pools = {name: Pool(name, variables) for name in {j["pool"] for j in jobs if j["pool"]}}
     fork_pr = is_fork_pr(env)
     try:
@@ -1566,7 +1752,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
         warn(f"pick-runners: {next(iter(pr_refused.values()))}: the jobs for {', '.join(refused_labels)}"
              " take their GitHub image")
     in_use = [p for p in pools.values() if p.mode == "ours"]
-    pinned_only = all(j["pinned"] or j["follow"] for j in jobs)
+    pinned_only = all(j["pinned"] or j["follow"] or j.get("github") for j in jobs)
     health = fresh_health(variables.get("DENEXT_POOL_HEALTH"), now)
     saturated = github_saturated(variables.get("DENEXT_POOL_HEALTH"), now)
     LAST["saturated"] = saturated
@@ -1578,7 +1764,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
     if fork_pr or not in_use or pinned_only:
         plan, rows = allocate(jobs, pools, {}, {}, macos_cap, fork_pr, mem=mem, pr_refused=pr_refused)
         LAST["blocked"] = refused_labels
-        return plan, rows, {}
+        return plan, rows + gone_rows, {}
     try:
         repo, run_id = env.get("GITHUB_REPOSITORY", ""), env.get("GITHUB_RUN_ID", "")
         aged = False
@@ -1659,10 +1845,11 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
         for key, r in records.items():
             r["runs_on"] = plan[key]
             r["numbers"] = pool_numbers(r["label"], health, counts)
+            r["from"] = sources.get(key, "workflow")
         LAST["decisions"] = records
         LAST["tripwire"] = [dict(t, **run_ref, numbers=records[t["key"]]["numbers"])
                             for t in tripwires(plan, records)]
-        return plan, rows, free
+        return plan, rows + gone_rows, free
     except Exception as e:  # never fail the run
         warn(f"pick-runners: {e}; every job but the pinned ones takes its GitHub image")
         plan = fallback_plan(jobs, pools, False, pr_refused)
@@ -1673,11 +1860,11 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
                  threshold=max_wait.get(FAMILY_NAME.get(image_family(pools[j["pool"]].image), "linux")),
                  reason=f"picker error: {e}"[:200], numbers=pool_numbers(pools[j["pool"]].label, health, None))
             for j in jobs
-            if not j["follow"] and not j["pinned"] and pools[j["pool"]].mode == "ours"
+            if not j["follow"] and not j["pinned"] and not j.get("github") and pools[j["pool"]].mode == "ours"
             and pools[j["pool"]].label.lower() not in pr_refused
             and isinstance(plan.get(j["key"]), str) and GITHUB_IMAGE.match(plan[j["key"]])
         ]
-        return plan, [(k, "?", "GitHub", "picker error", v) for k, v in plan.items()], {}
+        return plan, [(k, "?", "GitHub", "picker error", v) for k, v in plan.items()] + gone_rows, {}
 
 
 def spilled(decisions):
@@ -1694,10 +1881,23 @@ def _spill_txt(s):
     return "no pool can start it" if s["estimate"] is None else _fmt_min(s["estimate"]) + " min"
 
 
-def table(rows, free, saturated=None, tripwire=None, spills=None):
-    lines = ["| job | pool | decision | why | runs-on |", "| --- | --- | --- | --- | --- |"]
+def table(rows, free, saturated=None, tripwire=None, spills=None, sources=None, policy=None):
+    """The step summary's markdown. With `sources` ({key: "workflow" | "policy"}) each row also says
+    where its spec came from (a last `spec` column); `policy` ({key: spec}) lists PICK_POLICY's specs.
+    A row whose runs-on is None is a key the policy left out of the plan (the workflow's fallback)."""
+    if sources is None:
+        lines = ["| job | pool | decision | why | runs-on |", "| --- | --- | --- | --- | --- |"]
+    else:
+        lines = ["| job | pool | decision | why | runs-on | spec |", "| --- | --- | --- | --- | --- | --- |"]
     for key, pool, decision, why, runs_on in rows:
-        lines.append(f"| {key} | {pool} | {decision} | {why} | `{_dumps(runs_on)}` |")
+        on = "the workflow's fallback" if runs_on is None else f"`{_dumps(runs_on)}`"
+        line = f"| {key} | {pool} | {decision} | {why} | {on} |"
+        if sources is not None:
+            line += f" {sources.get(key, 'workflow')} |"
+        lines.append(line)
+    if policy:
+        lines.append("")
+        lines.append("PICK_POLICY decided: " + ", ".join(f"{k} (`{v}`)" for k, v in policy.items()))
     if free:
         lines.append("")
         lines.append("Free slots before this run: " + ", ".join(f"{l} {n}" for l, n in sorted(free.items())))
@@ -1734,12 +1934,14 @@ def main(argv):
         warn(f"pick-runners: {e}")
         plan, rows, free = {}, [], {}
     hosted = [k for k, v in plan.items() if isinstance(v, str) and GITHUB_IMAGE.match(v)]
+    hosted += [k for k in LAST["removed"] if k not in plan]  # PICK_POLICY's `github`: the workflow's fallback image
     print(f"plan={_dumps(plan)}")
     print(f"hosted={_dumps(hosted)}")
     print(f"free={_dumps(free)}")
     print(f"blocked={_dumps(LAST['blocked'])}")
     print(f"saturated={_dumps(sorted(LAST['saturated']))}")
     print(f"tripwire={_dumps(LAST['tripwire'])}")
+    print(f"policy={_dumps(LAST['policy'])}")
     # One machine-readable line per job (a log scraper or the watchdog greps `pick-runners decision `).
     for key, r in LAST["decisions"].items():
         print(f"pick-runners decision {_dumps(dict(r, key=key))}", file=sys.stderr)
@@ -1751,12 +1953,14 @@ def main(argv):
               f" (threshold {t['threshold']} min; slots {n.get('healthy_slots', '?')}, busy"
               f" {n.get('busy')}, queued {n.get('queued')})" + (f": {t['reason']}" if t.get("reason") else ""),
               file=sys.stderr)
-    print(("DRY RUN (no API call)\n" if dry else "") + table(rows, free, LAST["saturated"], LAST["tripwire"], spilled(LAST["decisions"])), file=sys.stderr)
+    text = table(rows, free, LAST["saturated"], LAST["tripwire"], spilled(LAST["decisions"]), LAST["sources"],
+                 LAST["policy"])
+    print(("DRY RUN (no API call)\n" if dry else "") + text, file=sys.stderr)
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and not dry:
         try:
             with open(summary, "a", encoding="utf-8") as f:
-                f.write("### Runner picks\n\n" + table(rows, free, LAST["saturated"], LAST["tripwire"], spilled(LAST["decisions"])) + "\n")
+                f.write("### Runner picks\n\n" + text + "\n")
         except OSError:
             pass
     return 0

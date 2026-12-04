@@ -13,7 +13,7 @@ jobs:
     outputs:
       plan: ${{ steps.pick.outputs.plan }}
       hosted: ${{ steps.pick.outputs.hosted }}
-      # also: free, blocked, saturated, tripwire (see action.yml)
+      # also: free, blocked, saturated, tripwire, policy (see action.yml)
     steps:
       - id: pick
         uses: Brainwires/.github/actions/pick-runners@<full commit sha>
@@ -28,6 +28,64 @@ jobs:
 ```
 
 Each job's fallback after `||` is its GitHub image: if the picker job fails, the run still goes.
+
+## The runner policy (`PICK_POLICY`)
+
+Which jobs use our pools need not be a commit in the tested repository: the org variable
+`PICK_POLICY` (written by the runner fleet and its Fleet app) overrides the workflow's `jobs:` input.
+The action reads it from `vars` (the `toJSON(vars)` every picker already passes), so no workflow
+change is needed.
+
+```json
+{"v": 1,
+ "jobs": {"<owner/repo or glob>": {"<workflow file name or glob, or *>": {"<job key>": "<spec>"}}}}
+```
+
+- **Spec**: the `jobs:` input's grammar (`pool`, `pool@image`, `pool!`, `~other`, `+Ng`), or
+  `github` (the job takes the GitHub image its workflow gives as the fallback: the plan leaves the
+  key out) or `github:<image>` (the plan names that GitHub image).
+- **Matching**: the repository is `GITHUB_REPOSITORY`; the workflow is the run's workflow FILE name
+  (`ci.yml`), taken from `GITHUB_WORKFLOW_REF`, never the display name. A reusable workflow's picker
+  sees its caller's file. `*` globs, case-insensitive.
+- **Precedence**, per key, when several entries match (`policy_precedence`): the repository first
+  (`owner/repo` over a glob such as `Brainwires/*`, which wins over `*`), then the workflow (`ci.yml`
+  over `ci*.yml` over `*`). A tie: the first entry in the document.
+- **Merge**: the `jobs:` input stays the default. A policy key the input has REPLACES that key's
+  spec (in its place in the priority order); a key the input lacks is ADDED after the input's keys,
+  in the policy's own order; `github` removes the key from the plan (and its `~` followers).
+- **Failure**: an unset `PICK_POLICY` is the normal state of an org without a policy (no warning);
+  an unparsable or other-version one decides exactly as without it, with one warning. An invalid spec: that key keeps the input's spec (or is left out), with a warning
+  naming it; the other keys still apply.
+- **Transparency**: the step summary's `spec` column and each `pick-runners decision` line's `from`
+  say whether a key's spec came from the `workflow` or the `policy`; the `policy` output is the JSON
+  `{key: spec}` of the keys the policy decided (`{}` when none). `hosted` includes the keys `github`
+  left out of the plan.
+
+Example: rtci's `cargo.yml` runs `video_codecs` on GitHub and gains a `wasm` job on linux-x64; every
+Brainwires repository's `release.yml` runs `test_macos` on the Intel Mac:
+
+```json
+{"v": 1, "jobs": {
+  "Brainwires/rtci": {"cargo.yml": {"video_codecs": "github", "wasm": "linux-x64"}},
+  "Brainwires/*": {"release.yml": {"test_macos": "macos-x64"}}
+}}
+```
+
+```sh
+gh variable set PICK_POLICY --org Brainwires --visibility all --body "$(jq -c . policy.json)"
+```
+
+So that the policy can move a job later without a commit, route every job through the plan, even
+one the workflow sends to GitHub today (leave it out of `jobs:`; the policy may add it):
+
+```yaml
+  wasm:
+    needs: runners
+    if: ${{ !cancelled() }}
+    runs-on: ${{ fromJSON(needs.runners.outputs.plan || '{}').wasm || 'ubuntu-latest' }}
+```
+
+A job whose `runs-on` is a literal image cannot be moved by the policy.
 
 ## The rule
 

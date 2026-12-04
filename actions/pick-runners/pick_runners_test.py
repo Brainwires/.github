@@ -1916,5 +1916,217 @@ class SpillEstimateTest(unittest.TestCase):
         self.assertIn("saturated", rows[0][3])
 
 
+# ---- the runner policy: PICK_POLICY replaces / adds / sends to GitHub per repository, workflow and key ----
+
+RTCI_REF = "Brainwires/rtci/.github/workflows/cargo.yml@refs/heads/main"
+
+
+def policy_env(jobs, policy, h=None, repo="Brainwires/rtci", ref=RTCI_REF, **variables):
+    """env() for `repo` / `ref`, with PICK_POLICY (a dict is dumped; a string goes as is; None: unset)."""
+    if policy is not None:
+        variables["PICK_POLICY"] = policy if isinstance(policy, str) else json.dumps(policy)
+    e = env(jobs, h, **variables)
+    e["GITHUB_REPOSITORY"], e["GITHUB_WORKFLOW_REF"] = repo, ref
+    return e
+
+
+def rtci(specs):
+    return {"v": 1, "jobs": {"Brainwires/rtci": {"cargo.yml": specs}}}
+
+
+class PolicyTest(unittest.TestCase):
+    H3 = health({"denext-linux-x64": entry(3)})
+    H1 = health({"denext-linux-x64": entry(1)})
+
+    def test_a_policy_key_replaces_the_workflows_spec_in_its_place(self):
+        plan, rows, _, _ = run(policy_env("a=linux-x64 b=linux-x64 c=linux-x64", rtci({"b": "windows-x64", "c": "linux-x64!"}),
+                                          self.H3, RUNNER_LINUX_X64=LINUX))
+        # RUNNER_WINDOWS_X64 is unset: windows-x64's jobs take windows-latest
+        self.assertEqual(plan, {"a": ours(LINUX), "b": "windows-latest", "c": ours(LINUX)})
+        self.assertEqual(list(plan), ["a", "b", "c"])
+        self.assertEqual(rows[2][2], "ours (pinned)")
+        self.assertEqual(pr.LAST["sources"], {"a": "workflow", "b": "policy", "c": "policy"})
+        self.assertEqual(pr.LAST["policy"], {"b": "windows-x64", "c": "linux-x64!"})
+        self.assertEqual(pr.LAST["decisions"]["a"]["from"], "workflow")
+
+    def test_a_policy_key_the_input_lacks_is_added_after_it_in_the_policys_order(self):
+        # one free slot: the input's key takes it, the added keys come after it in priority
+        plan, _, _, _ = run(policy_env("a=linux-x64", rtci({"z": "linux-x64@ubuntu-22.04", "wasm": "linux-x64"}),
+                                       self.H1, RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": ours(LINUX), "z": "ubuntu-22.04", "wasm": "ubuntu-latest"})
+        self.assertEqual(list(plan), ["a", "z", "wasm"])
+        self.assertEqual(pr.LAST["sources"], {"a": "workflow", "z": "policy", "wasm": "policy"})
+        self.assertEqual(pr.LAST["decisions"]["wasm"]["from"], "policy")
+        # with room, the added key is on our pool
+        plan, _, _, _ = run(policy_env("a=linux-x64", rtci({"wasm": "linux-x64"}), self.H3, RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": ours(LINUX), "wasm": ours(LINUX)})
+
+    def test_github_removes_the_key_and_github_image_names_it(self):
+        plan, rows, _, warnings = run(policy_env(
+            "a=linux-x64 b=linux-x64 c=~b", rtci({"b": "github", "d": "github:ubuntu-24.04-arm", "e": "github"}),
+            self.H3, RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": ours(LINUX), "d": "ubuntu-24.04-arm"})
+        # b's follower goes with it: both take the workflow's fallback image
+        self.assertEqual(sorted(pr.LAST["removed"]), ["b", "c", "e"])
+        self.assertIn("follows b", pr.LAST["removed"]["c"])
+        self.assertEqual(pr.LAST["sources"], {"a": "workflow", "b": "policy", "c": "workflow", "d": "policy",
+                                              "e": "policy"})
+        self.assertEqual(pr.LAST["policy"], {"b": "github", "d": "github:ubuntu-24.04-arm", "e": "github"})
+        by_key = {r[0]: r for r in rows}
+        self.assertEqual(by_key["d"][2:], ("GitHub", "PICK_POLICY names GitHub's ubuntu-24.04-arm", "ubuntu-24.04-arm"))
+        self.assertEqual((by_key["b"][2], by_key["b"][4]), ("GitHub", None))
+        self.assertFalse([w for w in warnings if "PICK_POLICY" in w])
+        # github:<image> must name a GitHub image: not our label
+        plan, _, _, warnings = run(policy_env("a=linux-x64", rtci({"a": "github:denext-linux-x64"}), self.H3,
+                                              RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": ours(LINUX)})
+        self.assertTrue(any("'a'" in w and "not valid" in w for w in warnings), warnings)
+
+    def test_github_jobs_alone_make_no_pick(self):
+        # every key on GitHub by the policy: no pool in use
+        plan, _, _, _ = run(policy_env("a=linux-x64", rtci({"a": "github:ubuntu-22.04", "b": "github"}), self.H3,
+                                       RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": "ubuntu-22.04"})
+        # and the picker-error fallback keeps a github:<image> job's image
+        jobs, *_ = pr.apply_policy(pr.parse_jobs("a=linux-x64")[0], {"a": "github:ubuntu-22.04"}, lambda m: None)
+        self.assertEqual(pr.fallback_plan(jobs, {}, False), {"a": "ubuntu-22.04"})
+
+    def test_precedence_exact_repo_over_glob_then_exact_workflow_over_star(self):
+        rank = pr.policy_precedence
+        self.assertGreater(rank("Brainwires/rtci", "*", "Brainwires/rtci", "cargo.yml"),
+                           rank("Brainwires/*", "cargo.yml", "Brainwires/rtci", "cargo.yml"))
+        self.assertGreater(rank("Brainwires/*", "*", "Brainwires/rtci", "cargo.yml"),
+                           rank("*", "cargo.yml", "Brainwires/rtci", "cargo.yml"))
+        self.assertGreater(rank("Brainwires/rtci", "cargo.yml", "Brainwires/rtci", "cargo.yml"),
+                           rank("Brainwires/rtci", "c*.yml", "Brainwires/rtci", "cargo.yml"))
+        self.assertGreater(rank("Brainwires/rtci", "c*.yml", "Brainwires/rtci", "cargo.yml"),
+                           rank("Brainwires/rtci", "*", "Brainwires/rtci", "cargo.yml"))
+        self.assertIsNone(rank("Brainwires/deno", "*", "Brainwires/rtci", "cargo.yml"))
+        policy = {"v": 1, "jobs": {
+            "*": {"*": {"a": "windows-x64", "b": "windows-x64", "c": "windows-x64", "d": "windows-x64"}},
+            "Brainwires/*": {"cargo.yml": {"a": "linux-x64@ubuntu-22.04", "b": "linux-x64@ubuntu-22.04"},
+                             "*": {"c": "linux-x64!"}},
+            "Brainwires/rtci": {"*": {"a": "github:ubuntu-24.04-arm"}},
+        }}
+        got = pr.policy_specs(json.dumps(policy), "Brainwires/rtci", "cargo.yml", lambda m: None)
+        # a: the exact repository wins over the glob's exact workflow; b: the glob repository's exact
+        # workflow over `*`/`*`; c: a glob repository over `*`; d: only `*`/`*` has it
+        self.assertEqual(got, {"a": "github:ubuntu-24.04-arm", "b": "linux-x64@ubuntu-22.04", "c": "linux-x64!",
+                               "d": "windows-x64"})
+        # same rank: the first entry in the document wins
+        tie = {"v": 1, "jobs": {"Brainwires/*": {"*": {"a": "linux-x64"}}, "*/rtci": {"*": {"a": "windows-x64"}}}}
+        self.assertEqual(pr.policy_specs(json.dumps(tie), "Brainwires/rtci", "cargo.yml", lambda m: None),
+                         {"a": "linux-x64"})
+
+    def test_glob_matching(self):
+        policy = {"v": 1, "jobs": {
+            "brainwires/RT*": {"c*.yml": {"a": "linux-x64"}},
+            "Brainwires/deno": {"*": {"b": "linux-x64"}},
+            "*": {"release.yml": {"c": "linux-x64"}, ".github/workflows/cargo.yml": {"d": "linux-x64"}},
+        }}
+        got = pr.policy_specs(json.dumps(policy), "Brainwires/rtci", "cargo.yml", lambda m: None)
+        # case-insensitive globs; another repository's or workflow's entry does not apply; the workflow
+        # is matched by its file name, not its path
+        self.assertEqual(got, {"a": "linux-x64"})
+        self.assertEqual(pr.policy_specs(json.dumps(policy), "Brainwires/rtci-host", "ci.yml", lambda m: None),
+                         {"a": "linux-x64"})
+        self.assertEqual(pr.policy_specs(json.dumps(policy), "Brainwires/rtci", "release.yml", lambda m: None),
+                         {"c": "linux-x64"})
+        # end to end: a policy for another workflow of the repository changes nothing
+        plan, _, _, _ = run(policy_env("a=linux-x64", {"v": 1, "jobs": {"Brainwires/rtci": {"ci.yml": {"a": "github"}}}},
+                                       self.H3, RUNNER_LINUX_X64=LINUX))
+        self.assertEqual(plan, {"a": ours(LINUX)})
+        self.assertEqual(pr.LAST["policy"], {})
+
+    def test_a_bad_document_decides_as_before_with_one_warning(self):
+        base, base_rows, _, _ = run(policy_env("a=linux-x64 b=linux-x64", None, self.H1, RUNNER_LINUX_X64=LINUX))
+        for doc in ("not json", "[]", json.dumps({"v": 2, "jobs": {}}), json.dumps({"v": True, "jobs": {}}),
+                    json.dumps({"v": 1}), json.dumps({"v": 1, "jobs": []})):
+            plan, rows, _, warnings = run(policy_env("a=linux-x64 b=linux-x64", doc, self.H1, RUNNER_LINUX_X64=LINUX))
+            self.assertEqual((plan, rows), (base, base_rows), doc)
+            self.assertEqual(len([w for w in warnings if "PICK_POLICY" in w]), 1, (doc, warnings))
+            self.assertEqual(pr.LAST["policy"], {})
+            self.assertEqual(pr.LAST["sources"], {"a": "workflow", "b": "workflow"})
+        # not set at all: the normal state of an org without a policy, so no warning
+        self.assertEqual([w for w in run(policy_env("a=linux-x64", None, self.H1,
+                                                    RUNNER_LINUX_X64=LINUX))[3] if "PICK_POLICY" in w], [])
+
+    def test_a_bad_spec_falls_back_for_that_key_only(self):
+        specs = {"a": "nope-pool", "b": "linux-x64@", "c": 5, "new": "windows-x64+0g", "bad key": "linux-x64",
+                 "d": "linux-x64"}
+        policy = {"v": 1, "jobs": {"Brainwires/rtci": {"cargo.yml": specs, "*": []}}}
+        plan, _, _, warnings = run(policy_env("a=linux-x64@ubuntu-22.04 b=linux-x64", policy, self.H3,
+                                              RUNNER_LINUX_X64=LINUX))
+        # a and b keep the workflow's spec; c, new and "bad key" are left out; d still applies
+        self.assertEqual(plan, {"a": ours(LINUX), "b": ours(LINUX), "d": ours(LINUX)})
+        self.assertEqual(pr.LAST["sources"], {"a": "workflow", "b": "workflow", "d": "policy"})
+        self.assertEqual(pr.LAST["policy"], {"d": "linux-x64"})
+        for key, then in (("'a'", "the workflow's spec applies"), ("'b'", "the workflow's spec applies"),
+                          ("'c'", "left out"), ("'new'", "left out"), ("'bad key'", "left out")):
+            self.assertTrue(any(key in w and "not valid" in w and then in w for w in warnings), (key, warnings))
+        self.assertTrue(any("'Brainwires/rtci' / '*' is not an object" in w for w in warnings), warnings)
+
+    def test_workflow_file_from_github_workflow_ref(self):
+        wf = pr.workflow_file
+        self.assertEqual(wf({"GITHUB_WORKFLOW_REF": RTCI_REF}), "cargo.yml")
+        self.assertEqual(wf({"GITHUB_WORKFLOW_REF": "Brainwires/deno/.github/workflows/ci.yml@refs/heads/feat/a/b"}),
+                         "ci.yml")
+        self.assertEqual(wf({"GITHUB_WORKFLOW_REF": "Brainwires/deno/.github/workflows/ci.yml@refs/pull/12/merge"}),
+                         "ci.yml")
+        # a reusable workflow in another repository (the .github repository's own path has a dot)
+        self.assertEqual(wf({"GITHUB_WORKFLOW_REF": "Brainwires/.github/.github/workflows/reusable-test.yml@refs/heads/main"}),
+                         "reusable-test.yml")
+        # never the display name
+        self.assertEqual(wf({"GITHUB_WORKFLOW": "Cargo"}), "")
+        self.assertEqual(wf({}), "")
+        # end to end: the reusable workflow's file is the one matched
+        e = policy_env("a=linux-x64", {"v": 1, "jobs": {"Brainwires/rtci": {"reusable-test.yml": {"a": "github"},
+                                                                          "Cargo": {"a": "linux-x64!"}}}},
+                       self.H3, ref="Brainwires/.github/.github/workflows/reusable-test.yml@refs/heads/main",
+                       RUNNER_LINUX_X64=LINUX)
+        e["GITHUB_WORKFLOW"] = "Cargo"
+        plan, _, _, _ = run(e)
+        self.assertEqual((plan, pr.LAST["policy"]), ({}, {"a": "github"}))
+
+    def test_dry_run_prints_the_policy_output_and_the_spec_column(self):
+        e = dict(os.environ)
+        e.update(policy_env("a=windows-x64 b=windows-x64", {"v": 1, "jobs": {"Brainwires/denext": {"ci.yml": {
+            "b": "github", "w": "windows-x64"}}}}, json.dumps(
+            {"v": 1, "checked_at": int(__import__("time").time()), "pools": {"denext-windows-x64": entry(2, busy=1)}}),
+            repo="Brainwires/denext", ref="Brainwires/denext/.github/workflows/ci.yml@refs/heads/main",
+            RUNNER_WINDOWS_X64=WIN))
+        e["PICK_DRY_RUN"] = "true"
+        e.pop("GITHUB_EVENT_PATH", None)
+        out = subprocess.run([sys.executable, "-I", pr.__file__], env=e, capture_output=True, text=True, check=True)
+        lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
+        self.assertEqual(json.loads(lines["plan"]), {"a": ours(WIN), "w": "windows-latest"})
+        self.assertEqual(json.loads(lines["hosted"]), ["w", "b"])
+        self.assertEqual(json.loads(lines["policy"]), {"b": "github", "w": "windows-x64"})
+        self.assertIn("DRY RUN", out.stderr)
+        self.assertIn("| job | pool | decision | why | runs-on | spec |", out.stderr)
+        self.assertIn("| a | windows-x64 | ours | ", out.stderr)
+        table_rows = {l.split(" | ")[0][2:]: l for l in out.stderr.splitlines() if l.startswith("| ")}
+        self.assertTrue(table_rows["a"].endswith("| workflow |"), table_rows["a"])
+        self.assertTrue(table_rows["w"].endswith("| policy |"), table_rows["w"])
+        self.assertEqual(table_rows["b"], "| b | - | GitHub | PICK_POLICY: github (the workflow's fallback GitHub image)"
+                                          " | the workflow's fallback | policy |")
+        self.assertIn("PICK_POLICY decided: b (`github`), w (`windows-x64`)", out.stderr)
+        decisions = {d["key"]: d for d in (json.loads(l.split("pick-runners decision ", 1)[1])
+                                           for l in out.stderr.splitlines() if l.startswith("pick-runners decision "))}
+        self.assertEqual((decisions["a"]["from"], decisions["w"]["from"]), ("workflow", "policy"))
+        self.assertNotIn("b", decisions)
+        # without a policy: the outputs say so, and the warning is one annotation
+        e.pop("GITHUB_WORKFLOW_REF")
+        v = json.loads(e["PICK_VARS"])
+        del v["PICK_POLICY"]
+        e["PICK_VARS"] = json.dumps(v)
+        out = subprocess.run([sys.executable, "-I", pr.__file__], env=e, capture_output=True, text=True, check=True)
+        lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
+        self.assertEqual(json.loads(lines["policy"]), {})
+        self.assertEqual(json.loads(lines["plan"]), {"a": ours(WIN), "b": "windows-latest"})
+        self.assertNotIn("PICK_POLICY", out.stderr)
+        self.assertNotIn("::error", out.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()
