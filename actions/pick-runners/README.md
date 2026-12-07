@@ -13,7 +13,7 @@ jobs:
     outputs:
       plan: ${{ steps.pick.outputs.plan }}
       hosted: ${{ steps.pick.outputs.hosted }}
-      # also: free, blocked, saturated, tripwire, policy (see action.yml)
+      # also: free, blocked, saturated, tripwire, policy, excluded_hosted (see action.yml)
     steps:
       - id: pick
         uses: Brainwires/.github/actions/pick-runners@<full commit sha>
@@ -86,6 +86,68 @@ one the workflow sends to GitHub today (leave it out of `jobs:`; the policy may 
 ```
 
 A job whose `runs-on` is a literal image cannot be moved by the policy.
+
+## Excluding GitHub-hosted runners (the reverse spill)
+
+The rule below spills our pools → GitHub-hosted, never the reverse. On 2026-12-07 GitHub's hosted macOS
+arm64 capacity failed three times: jobs routed to `macos-15` / `macos-latest` sat ~30 min and GitHub
+cancelled them ("The job was not acquired by Runner of type hosted even after multiple attempts") while
+our mac-arm pool could have run them (Brainwires/rtci run 47841443344; Brainwires/laufey run 47884236523
+"webview / aarch64-apple-darwin"; Brainwires/deno run 47896869340 "macos-15 / test node_compat (2/2)").
+A family whose GitHub-hosted runners are **excluded** never gets a hosted image where our pool can take
+the job: the job takes our pool and queues there while it is busy (`ours (waits)`, no depth limit),
+past the threshold, the spill bound and the macOS cap, on an unhealthy or paused pool too, and with
+stale health. Two sources:
+
+- **The input `exclude_hosted`**: a comma (or space) list of `macos`, `windows`, `linux` (`ubuntu` is
+  accepted too), or `all`, case-insensitive; an unknown entry is ignored with a warning. Empty, the
+  picker reads a `workflow_dispatch` run's own `inputs.exclude_hosted` from the event payload, so a
+  workflow that declares that dispatch input needs no `with:` line:
+
+  ```yaml
+  on:
+    workflow_dispatch:
+      inputs:
+        exclude_hosted:
+          description: "GitHub-hosted families to avoid (macos, windows, linux, all)"
+          required: false
+          default: ""
+  ```
+
+  The action's own input wins over the payload. Only a fresh dispatch can pass it: a GitHub re-run
+  keeps the inputs of the original run (use `PICK_POLICY` for re-runs).
+- **`PICK_POLICY`'s `hosted_saturation`**, written by the fleet watchdog (denext-internal
+  `ops/runners/lib/hosted_saturation.sh`) when it sees GitHub-hosted macOS saturated: an org job on a
+  hosted macOS image queued 10+ min, or one that ended cancelled / failed with no runner and GitHub's
+  "not acquired by Runner of type hosted" annotation.
+
+  ```json
+  {"v": 1, "jobs": {},
+   "hosted_saturation": {"macos": {"since": 1796644800, "last_seen": 1796646630, "expires": 1796648430,
+                                   "reason": "a job queued 31 min on GitHub's macos-15 (Brainwires/deno run 47896869340)",
+                                   "runs": [{"repo": "Brainwires/rtci", "run_id": 47841443344, "seen": 1796646630}]}}}
+  ```
+
+  Keys: `macos` | `windows` | `linux`. A family is excluded for EVERY run while its `expires` (epoch
+  seconds; the watchdog sets the last sighting + 30 min) is in the future, and for a run its `runs` list
+  names (`repo`, case-insensitive, and `run_id` equal to `GITHUB_RUN_ID`) whatever `expires` says, so a
+  re-run of an affected run never goes back to the hosted queue. `since` / `last_seen` / `reason` are
+  informational. A malformed entry or an unknown key is ignored with a warning; no key, an unset or
+  unparsable policy, or another version: nothing excluded. GitHub fixes `vars` when a run (attempt)
+  starts: an entry written later reaches the next run or re-run.
+
+Still GitHub, with the row saying the family was excluded (a rule that comes first): a fork's pull
+request (never our runners), a pool variable that is unset or names a GitHub image (no pool of ours), a
+same-repo pull request on a pool that refuses one (it would never start), a job that needs more memory
+than our pool holds, a `PICK_POLICY` `github:<image>` key (a warning), and a label the previous attempt
+stalled on (the fleet's watchdog moved the job off our pool) or the fleet does not list. The picker-error
+fallback also keeps an excluded job on our pool when its pool variable names our label. Pinned jobs are
+unchanged.
+
+Logged: the row's `why` says `GitHub-hosted <family> is excluded (<source>)`; each `pick-runners
+decision` line has `"excluded": "<source>" | null`; the step summary lists the excluded families; the
+`excluded_hosted` output is `{"macos"|"windows"|"linux": "<source>"}` (`{}` when none). An excluded job
+is never a tripwire (it is on our pool).
 
 ## The rule
 

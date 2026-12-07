@@ -38,6 +38,13 @@ inputs:
   settle:
     description: "Most seconds to wait for an earlier run of this repository (created up to 2 min before) to finish picking, so its jobs count (0: off)."
     default: "90"
+  exclude_hosted:
+    description: >-
+      GitHub-hosted families this run must never use, comma separated: `macos`, `windows`, `linux`, or `all`.
+      Their jobs take our pool and queue there when it is busy (a fork's pull request, an unset pool variable,
+      a refused same-repo pull request and an oversized job still take GitHub). Empty: a workflow_dispatch
+      run's own `inputs.exclude_hosted`, if it declares one. PICK_POLICY's `hosted_saturation` adds families.
+    default: ""
   dry-run:
     description: "`true`: print the decisions, make no API call."
     default: "false"
@@ -60,6 +67,11 @@ outputs:
   policy:
     description: '{key: spec} of the keys PICK_POLICY decided (replaced, added or sent to GitHub), as JSON; `{}` when none.'
     value: ${{ steps.pick.outputs.policy }}
+  excluded_hosted:
+    description: >-
+      {family: why} of the GitHub-hosted families (macos, windows, linux) this run excluded (the exclude_hosted
+      input, PICK_POLICY's hosted_saturation), as JSON; `{}` when none.
+    value: ${{ steps.pick.outputs.excluded_hosted }}
   tripwire:
     description: >-
       Jobs sent to GitHub although our healthy pool's expected wait was within the threshold, as JSON (each with the
@@ -77,6 +89,7 @@ runs:
         PICK_MACOS_CAP: ${{ inputs.macos-cap }}
         PICK_MAX_WAIT: ${{ inputs.max-wait }}
         PICK_DRY_RUN: ${{ inputs.dry-run }}
+        PICK_EXCLUDE_HOSTED: ${{ inputs.exclude_hosted }}
         PICK_SETTLE: ${{ inputs.settle }}
         PICK_RUNNER_TOKEN: ${{ inputs.runner-token }}
         GITHUB_TOKEN: ${{ inputs.token }}
