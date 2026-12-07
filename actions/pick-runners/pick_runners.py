@@ -91,6 +91,14 @@ Inputs (environment; the action maps its inputs onto these):
   `github` removes the key (see `apply_policy`). Missing, unparsable or of
   another version: PICK_JOBS alone decides, with one warning; an invalid spec:
   that key keeps PICK_JOBS's spec (or is left out), with a warning naming it.
+  The same variable's optional `hosted_saturation` ({"macos"|"windows"|"linux": {since, last_seen,
+  expires, reason, runs: [{repo, run_id, seen}]}}, written by the fleet watchdog when GitHub's hosted
+  runners of a family cannot take jobs) EXCLUDES that family's hosted runners while `expires` is in the
+  future, and for the runs it lists whatever `expires` says; see `hosted_saturation`.
+- PICK_EXCLUDE_HOSTED (optional, the `exclude_hosted` input; else a workflow_dispatch run's own
+  `inputs.exclude_hosted`): a comma list of `macos`, `windows`, `linux`, or `all`. An EXCLUDED family
+  never gets a GitHub-hosted image where our pool can take its job: the job waits for our pool (see
+  `allocate`).
 - PICK_MAX_WAIT (optional): the per-family thresholds in minutes, any subset of
   `linux=10 windows=15 macos=20` (DEFAULT_MAX_WAIT); 0 restores the free-slot-only rule.
   A family that is off (`github_off`) never goes to GitHub whatever the wait.
@@ -116,7 +124,8 @@ waits for our busy pool instead of joining GitHub's queue>`, `tripwire=<JSON lis
 of {key, pool, label, wait, threshold, repo, run_id, attempt, numbers} for each job
 sent to GitHub while its healthy pool's expected wait was within the threshold (or
 by the picker-error fallback; never a job the spill bound sent there)>`, `policy=<JSON
-{key: spec} of the keys PICK_POLICY decided, {} when none>`. A decision table (each job's pool, expected wait,
+{key: spec} of the keys PICK_POLICY decided, {} when none>`, `excluded_hosted=<JSON {macos|windows|linux:
+why} of the GitHub-hosted families this run excluded, {} when none>`. A decision table (each job's pool, expected wait,
 threshold, verdict and whether its spec came from the workflow or the policy), one
 `pick-runners decision <JSON>` line per job (its `from`: "workflow" | "policy"), and an
 `::error title=pick-runners tripwire::` annotation per tripwire go to stderr (and
@@ -599,6 +608,103 @@ def github_off(value, now):
     if not isinstance(off, list):
         return set()
     return {f for f in off if f in GITHUB_FAMILIES}
+
+
+# ---- GitHub-hosted runners excluded (the reverse spill) ---------------------------
+#
+# 2026-12-07: GitHub's hosted macOS arm64 capacity failed three times in a day. Jobs routed to
+# `macos-15` / `macos-latest` sat ~30 min and GitHub cancelled them ("The job was not acquired by
+# Runner of type hosted even after multiple attempts") while our mac-arm pool could have run them
+# (Brainwires/rtci run 47841443344; Brainwires/laufey run 47884236523 "webview /
+# aarch64-apple-darwin"; Brainwires/deno run 47896869340 "macos-15 / test node_compat (2/2)").
+# A family whose hosted runners are EXCLUDED never gets a GitHub-hosted image: its jobs take our
+# pool and queue there when it is busy (see `allocate`). Two sources: the `exclude_hosted` input
+# (a fresh dispatch's choice; `parse_exclude_hosted`) and PICK_POLICY's `hosted_saturation`
+# (written by the fleet's watchdog; `hosted_saturation`).
+
+# The names the input and PICK_POLICY use for a family -> the GitHub image family (image_family).
+HOSTED_FAMILIES = {"macos": "macos", "windows": "windows", "linux": "ubuntu"}
+HOSTED_NAME = {v: k for k, v in HOSTED_FAMILIES.items()}  # image family -> its name ("ubuntu" -> "linux")
+
+
+def parse_exclude_hosted(text):
+    """The `exclude_hosted` input (PICK_EXCLUDE_HOSTED): a comma or whitespace list of `macos`, `windows`,
+    `linux` (`ubuntu` too), or `all`, case-insensitive. Returns ({image family}, [entries it ignored])."""
+    out, bad = set(), []
+    for item in re.split(r"[,\s]+", (text or "").strip()):
+        name = item.lower()
+        if not name:
+            continue
+        if name == "all":
+            out |= set(HOSTED_FAMILIES.values())
+        elif name in HOSTED_FAMILIES or name == "ubuntu":
+            out.add(HOSTED_FAMILIES.get(name, "ubuntu"))
+        else:
+            bad.append(item)
+    return out, bad
+
+
+def dispatch_exclude_hosted(env):
+    """The `exclude_hosted` input of a workflow_dispatch run (the event's `inputs.exclude_hosted`), or "":
+    a workflow that declares that dispatch input needs no `with:` line for the action to see it."""
+    if env.get("GITHUB_EVENT_NAME") != "workflow_dispatch":
+        return ""
+    try:
+        with open(env.get("GITHUB_EVENT_PATH", ""), encoding="utf-8") as f:
+            value = (json.load(f).get("inputs") or {}).get("exclude_hosted")
+    except (OSError, ValueError, AttributeError, TypeError):
+        return ""
+    return value if isinstance(value, str) else ""
+
+
+def hosted_saturation(value, now, repo, run_id, warn=lambda m: None):
+    """{image family: why} of the families whose hosted runners PICK_POLICY's `hosted_saturation` makes
+    unavailable to THIS run (the raw variable `value`; written by the fleet watchdog, README "Excluding
+    GitHub-hosted runners"):
+
+        {"v": 1, "hosted_saturation": {"macos": {"since": epoch, "last_seen": epoch, "expires": epoch,
+                                                 "reason": "...", "runs": [{"repo", "run_id", "seen"}]}}}
+
+    A family is unavailable while its `expires` is in the future (every run), and for a run its `runs` list
+    (this repository, case-insensitive, and run id) whatever `expires` says: a re-run of a run the
+    saturation was raised for never goes back to the hosted queue. A key other than macos / windows / linux,
+    or a malformed entry, is ignored (a warning each); no policy, no key, or not version 1: {} (the jobs
+    policy's own warning covers an unreadable value)."""
+    if not isinstance(value, str) or not value.strip():
+        return {}
+    try:
+        doc = json.loads(value)
+    except ValueError:
+        return {}
+    if not isinstance(doc, dict) or isinstance(doc.get("v"), bool) or doc.get("v") != POLICY_VERSION:
+        return {}
+    sat = doc.get("hosted_saturation")
+    if sat is None:
+        return {}
+    if not isinstance(sat, dict):
+        warn("pick-runners: PICK_POLICY's hosted_saturation is not an object: ignored")
+        return {}
+    out = {}
+    for name, e in sat.items():
+        family = HOSTED_FAMILIES.get(name)
+        if family is None or not isinstance(e, dict):
+            warn(f"pick-runners: PICK_POLICY's hosted_saturation entry {name!r} is not a family"
+                 " (macos, windows, linux) with an object: ignored")
+            continue
+        expires = _n(e.get("expires"))
+        runs = e.get("runs") if isinstance(e.get("runs"), list) else []
+        rid = str(run_id or "")
+        listed = bool(rid) and any(
+            isinstance(r, dict) and str(r.get("run_id")) == rid
+            and (not isinstance(r.get("repo"), str) or r["repo"].lower() == (repo or "").lower())
+            for r in runs)
+        reason = e.get("reason") if isinstance(e.get("reason"), str) else ""
+        reason = (": " + reason[:120]) if reason else ""
+        if expires is not None and expires > now:
+            out[family] = f"PICK_POLICY hosted_saturation until {int((expires - now) // 60)} min from now{reason}"
+        elif listed:
+            out[family] = f"PICK_POLICY hosted_saturation names this run{reason}"
+    return out
 
 
 def _glob(pattern, value):
@@ -1176,7 +1282,7 @@ def _fmt_min(m):
 
 def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturated=None, mem=None, off=None,
              load=None, max_wait=None, records=None, live=None, now=None, no_github=None, pr_refused=None,
-             spill=None):
+             spill=None, excluded=None, no_reverse=None):
     """({key: runs-on}, [decision rows]). Pinned jobs first (they take their slots whatever is
     free), then the rest in priority order:
 
@@ -1199,6 +1305,16 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
       for our pool anyway; a macOS job past the macOS cap, or a job whose image family is
       saturated on GitHub (`saturated`), waits too, but only for a pool that is merely busy (no
       `notes` entry), at most WAIT_DEPTH per pool;
+    - a job whose GitHub image family is EXCLUDED (`excluded`, {image family: why}: the `exclude_hosted`
+      input, or PICK_POLICY's `hosted_saturation`) never takes a GitHub-hosted image where our pool can
+      take it: past the threshold, past the spill bound, past the macOS cap, and on a pool that is
+      busy, unhealthy or paused it waits for our pool (`ours (waits)`, no depth limit, like `off`). Not
+      on a label in `no_reverse` ({label: why}: stalled in the previous attempt, so the watchdog moved
+      the job off our pool; or not listed by the fleet, so no runner of ours would take it). Rules that come first still
+      send the job to GitHub (a fork's pull request, a pool variable that is unset or names an image, a
+      same-repo pull request on a pool that refuses one, a job that needs more memory than our pool
+      holds), and PICK_POLICY's `github:<image>` keeps its image; each such row says the family was
+      excluded;
     - the SPILL BOUND (`spill`, a SpillContext of a fresh value; `spill_estimate`): a job whose start
       estimate on its routing class's pools, host by host (busy slots' ETAs, the jobs ahead, hosts that
       cannot start now: an `onlyWhenIdle` hold, paused, disabled, down), exceeds the class's
@@ -1222,6 +1338,13 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
     groups = dict(groups)
     notes, saturated = notes or {}, saturated or {}
     pr_refused = pr_refused or {}
+    excluded, no_reverse = excluded or {}, no_reverse or {}
+
+    def unexcluded(family, why):
+        """`why` for a job that goes to GitHub although its family is excluded (a rule that comes first)."""
+        if family in excluded:
+            return f"{why} (GitHub-hosted {family} is excluded, {excluded[family]}, but this rule comes first)"
+        return why
     thresholds = dict(DEFAULT_MAX_WAIT, **(max_wait or {}))
     label_load_, group_load_ = ({}, {}) if load is None else ({k: list(v) for k, v in load[0].items()},
                                                              {k: list(v) for k, v in load[1].items()})
@@ -1307,7 +1430,8 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
             # PICK_POLICY's `github:<image>`: that GitHub image, whatever our pools say
             if image_family(job["github"]) == "macos":
                 hosted_macos += 1
-            plan[key], rows[key] = job["github"], ("-", "GitHub", f"PICK_POLICY names GitHub's {job['github']}")
+            plan[key], rows[key] = job["github"], ("-", "GitHub", unexcluded(
+                image_family(job["github"]), f"PICK_POLICY names GitHub's {job['github']}"))
             continue
         p = pools[job["pool"]]
         image = job["image"] or p.image
@@ -1315,18 +1439,19 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
         fname = FAMILY_NAME.get(family or image_family(p.image), "linux")
         limit = thresholds.get(fname, 0)
         if fork_pr:
-            plan[key], rows[key] = image, (p.name, "GitHub", "a fork's pull request never runs on our runners")
+            plan[key], rows[key] = image, (p.name, "GitHub", unexcluded(family, "a fork's pull request never runs on our runners"))
             continue
         if p.mode == "off":
-            plan[key], rows[key] = image, (p.name, "GitHub", f"{POOLS[p.name][0]} is unset")
+            plan[key], rows[key] = image, (p.name, "GitHub", unexcluded(family, f"{POOLS[p.name][0]} is unset"))
             continue
         if p.mode == "image":
             # the job's own @image wins (a leg keeps the image its build ran on)
-            plan[key], rows[key] = job["image"] or p.runs_on, (p.name, "GitHub", f"{POOLS[p.name][0]} names a GitHub image")
+            plan[key], rows[key] = job["image"] or p.runs_on, (p.name, "GitHub", unexcluded(
+                image_family(job["image"] or p.runs_on), f"{POOLS[p.name][0]} names a GitHub image"))
             continue
         if p.label.lower() in pr_refused:
             # the scheduler refuses a pull_request job on this pool: it would never start there
-            plan[key], rows[key] = image, (p.name, "GitHub", pr_refused[p.label.lower()])
+            plan[key], rows[key] = image, (p.name, "GitHub", unexcluded(family, pr_refused[p.label.lower()]))
             continue
         if p.label.lower() in (no_github or {}):
             # the routing rules: this class never goes to GitHub, whatever the wait
@@ -1343,11 +1468,12 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
             # our pool cannot hold the job (the linux-arm64 OOM): GitHub's image whatever is free
             if p.macos:
                 hosted_macos += 1
-            plan[key], rows[key] = image, (p.name, "GitHub", f"needs {job['mem']} GB, {p.label} holds {mem_of(p)}")
+            plan[key], rows[key] = image, (p.name, "GitHub", unexcluded(
+                family, f"needs {job['mem']} GB, {p.label} holds {mem_of(p)}"))
             continue
         if records is not None:
             records[key] = {"pool": p.name, "label": p.label, "wait": None, "source": None, "threshold": limit,
-                            "eligible": load is not None and not notes.get(p.label), "spill": None}
+                            "eligible": load is not None and not notes.get(p.label), "spill": None, "excluded": None}
         sp = None
         if load is not None:
             if notes.get(p.label):
@@ -1386,6 +1512,13 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
             # ops turned GitHub's family off: wait for our pool, no depth limit, never GitHub
             take(p)
             plan[key], rows[key] = p.runs_on, (p.name, "ours (waits)", f"GitHub {family} is off (ops switch); {stat}")
+        elif family in excluded and p.label not in no_reverse:
+            # GitHub-hosted runners of the family are excluded: wait for our pool, no depth limit
+            take(p)
+            if records is not None:
+                records[key]["excluded"] = excluded[family]
+            plan[key], rows[key] = p.runs_on, (
+                p.name, "ours (waits)", f"GitHub-hosted {family} is excluded ({excluded[family]}); {stat}")
         elif p.macos and hosted_macos >= macos_cap and not notes.get(p.label) and waits.get(p.label, 0) < WAIT_DEPTH:
             waits[p.label] = waits.get(p.label, 0) + 1
             take(p)
@@ -1421,6 +1554,8 @@ def allocate(jobs, pools, free, groups, macos_cap, fork_pr, notes=None, saturate
                 why = (f"no free slot on {p.label}" if free.get(p.label, 0) <= 0 else f"the {p.group} pools are full") + f" ({stat})"
             if waits.get(p.label, 0) >= WAIT_DEPTH:
                 why += f" ({WAIT_DEPTH} job(s) of this run already wait for it)"
+            if family in excluded:
+                why += f" (GitHub-hosted {family} is excluded, {excluded[family]}, but {no_reverse.get(p.label, 'not here')})"
             plan[key], rows[key] = image, (p.name, "GitHub", why)
     for job in jobs:
         if job["follow"]:
@@ -1452,9 +1587,10 @@ def tripwires(plan, records):
     return out
 
 
-def fallback_plan(jobs, pools, fork_pr, pr_refused=None):
+def fallback_plan(jobs, pools, fork_pr, pr_refused=None, excluded=None):
     """Every job on its image, the pinned ones on our pool (any error) unless that pool refuses
-    this run's pull request (`pr_refused`)."""
+    this run's pull request (`pr_refused`); a job whose image family is excluded (`excluded`, see
+    `allocate`) on our pool too when its pool variable names our label (it may queue there)."""
     plan = {}
     for job in jobs:
         if job["follow"]:
@@ -1464,9 +1600,12 @@ def fallback_plan(jobs, pools, fork_pr, pr_refused=None):
             continue
         p = pools[job["pool"]]
         ours_ok = not fork_pr and p.label.lower() not in (pr_refused or {})
-        plan[job["key"]] = (
-            p.pinned_runs_on if job["pinned"] and ours_ok else (job["image"] or p.image)
-        )
+        if job["pinned"] and ours_ok:
+            plan[job["key"]] = p.pinned_runs_on
+        elif ours_ok and p.mode == "ours" and image_family(job["image"] or p.image) in (excluded or {}):
+            plan[job["key"]] = p.runs_on
+        else:
+            plan[job["key"]] = job["image"] or p.image
     for job in jobs:
         if job["follow"]:
             plan[job["key"]] = plan.get(job["follow"], "ubuntu-latest")
@@ -1692,8 +1831,10 @@ def same_repo_pr_refused(env, pools, value, now, fork_pr):
 # `allocate`'s `records`, with the pool's numbers at pick time) and `tripwire` (`tripwires`, each with
 # the run and those numbers, plus any job the picker-error fallback sent to GitHub from a pool in use).
 # `sources` {key: "workflow" | "policy"}, `policy` {key: spec} of the keys PICK_POLICY decided and
-# `removed` {key: why} of the keys it left out of the plan (`apply_policy`).
-LAST = {"blocked": [], "saturated": {}, "decisions": {}, "tripwire": [], "sources": {}, "policy": {}, "removed": {}}
+# `removed` {key: why} of the keys it left out of the plan (`apply_policy`). `excluded` {image family: why} of
+# the GitHub-hosted families this run never sends a job to (`exclude_hosted`, PICK_POLICY hosted_saturation).
+LAST = {"blocked": [], "saturated": {}, "decisions": {}, "tripwire": [], "sources": {}, "policy": {}, "removed": {},
+        "excluded": {}}
 
 
 def pool_numbers(label, health, counts):
@@ -1716,7 +1857,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
          clock=time.monotonic):
     """(plan, rows, free) for the environment `env` (see the module docstring)."""
     LAST["blocked"], LAST["saturated"], LAST["decisions"], LAST["tripwire"] = [], {}, {}, []
-    LAST["sources"], LAST["policy"], LAST["removed"] = {}, {}, {}
+    LAST["sources"], LAST["policy"], LAST["removed"], LAST["excluded"] = {}, {}, {}, {}
     run_ref = {"repo": env.get("GITHUB_REPOSITORY", ""), "run_id": env.get("GITHUB_RUN_ID", ""),
                "attempt": env.get("GITHUB_RUN_ATTEMPT", "1")}
     now = time.time() if now is None else now
@@ -1734,6 +1875,21 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
         jobs, policy_specs(variables.get("PICK_POLICY"), env.get("GITHUB_REPOSITORY", ""), workflow_file(env), warn),
         warn)
     LAST["sources"], LAST["policy"], LAST["removed"] = sources, decided, removed
+    # GitHub-hosted families this run must not use: the input (else a workflow_dispatch's own input), then
+    # PICK_POLICY's hosted_saturation (a live entry, or one that names this run).
+    exclude_text = env.get("PICK_EXCLUDE_HOSTED") or dispatch_exclude_hosted(env)
+    families, bad_ex = parse_exclude_hosted(exclude_text)
+    for entry in bad_ex:
+        warn(f"pick-runners: ignored the unknown exclude_hosted entry {entry!r} (macos, windows, linux or all)")
+    excluded = {f: "the exclude_hosted input" for f in sorted(families)}
+    for f, why in hosted_saturation(variables.get("PICK_POLICY"), now, env.get("GITHUB_REPOSITORY", ""),
+                                    env.get("GITHUB_RUN_ID", ""), warn).items():
+        excluded.setdefault(f, why)
+    LAST["excluded"] = excluded
+    for j in jobs:
+        if j.get("github") and image_family(j["github"]) in excluded:
+            warn(f"pick-runners: {j['key']}: PICK_POLICY names GitHub's {j['github']} although GitHub-hosted"
+                 f" {image_family(j['github'])} is excluded ({excluded[image_family(j['github'])]}): it keeps that image")
     # the keys PICK_POLICY left out of the plan: a row each, for the table
     gone_rows = [(k, "-", "GitHub", why, None) for k, why in removed.items()]
     pools = {name: Pool(name, variables) for name in {j["pool"] for j in jobs if j["pool"]}}
@@ -1762,7 +1918,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
             warn(f"pick-runners: {job['key']} needs {job['mem']} GB but is pinned to"
                  f" {pools[job['pool']].label}, which holds {mem[job['pool']]}: it may not fit")
     if fork_pr or not in_use or pinned_only:
-        plan, rows = allocate(jobs, pools, {}, {}, macos_cap, fork_pr, mem=mem, pr_refused=pr_refused)
+        plan, rows = allocate(jobs, pools, {}, {}, macos_cap, fork_pr, mem=mem, pr_refused=pr_refused, excluded=excluded)
         LAST["blocked"] = refused_labels
         return plan, rows + gone_rows, {}
     try:
@@ -1831,6 +1987,12 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
         free, groups = free_slots(in_use, health, variables, counts, stalled)
         load = pool_load(in_use, health, variables, counts, stalled)
         notes = {p.label: pool_note(p.label, health, stalled) for p in in_use}
+        # Where an excluded family still goes to GitHub: a label the previous attempt stalled on (the fleet moved
+        # the job off it), or one the fleet does not list (no runner of ours would take it).
+        no_reverse = {p.label: (f"{p.label} stalled in the previous attempt" if p.label in stalled
+                                else f"the fleet does not list {p.label}")
+                      for p in in_use
+                      if p.label in stalled or (health is not None and not isinstance(health.get(p.label), dict))}
         records = {}
         # The live per-slot ETAs count only in a FRESH value: an aged one's are as old as the run.
         live = live_entries(health) if health is not None and not aged else None
@@ -1840,7 +2002,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
                               github_off(variables.get("DENEXT_POOL_HEALTH"), now),
                               None if load[0] is None else load, max_wait, records, live, now,
                               routing_no_github(variables.get("DENEXT_POOL_HEALTH"), now, repo, workflow_path(env)),
-                              pr_refused, spill)
+                              pr_refused, spill, excluded, no_reverse)
         LAST["blocked"] = sorted({l for l, n in notes.items() if n} | set(refused_labels))
         for key, r in records.items():
             r["runs_on"] = plan[key]
@@ -1852,7 +2014,7 @@ def pick(env, get=None, runner_get=None, warn=lambda m: None, now=None, sleep=ti
         return plan, rows + gone_rows, free
     except Exception as e:  # never fail the run
         warn(f"pick-runners: {e}; every job but the pinned ones takes its GitHub image")
-        plan = fallback_plan(jobs, pools, False, pr_refused)
+        plan = fallback_plan(jobs, pools, False, pr_refused, excluded)
         # Loud, not silent: each job this sends to GitHub from a pool in use is a tripwire (the wait
         # was never measured, so the pool may well have been idle).
         LAST["tripwire"] = [
@@ -1881,7 +2043,7 @@ def _spill_txt(s):
     return "no pool can start it" if s["estimate"] is None else _fmt_min(s["estimate"]) + " min"
 
 
-def table(rows, free, saturated=None, tripwire=None, spills=None, sources=None, policy=None):
+def table(rows, free, saturated=None, tripwire=None, spills=None, sources=None, policy=None, excluded=None):
     """The step summary's markdown. With `sources` ({key: "workflow" | "policy"}) each row also says
     where its spec came from (a last `spec` column); `policy` ({key: spec}) lists PICK_POLICY's specs.
     A row whose runs-on is None is a key the policy left out of the plan (the workflow's fallback)."""
@@ -1901,6 +2063,10 @@ def table(rows, free, saturated=None, tripwire=None, spills=None, sources=None, 
     if free:
         lines.append("")
         lines.append("Free slots before this run: " + ", ".join(f"{l} {n}" for l, n in sorted(free.items())))
+    if excluded:
+        lines.append("")
+        lines.append("GitHub-hosted excluded (jobs wait for our pools): " + ", ".join(
+            f"{HOSTED_NAME[f]} ({why})" for f, why in sorted(excluded.items())))
     if saturated:
         lines.append("")
         lines.append("GitHub saturated: " + ", ".join(
@@ -1942,6 +2108,7 @@ def main(argv):
     print(f"saturated={_dumps(sorted(LAST['saturated']))}")
     print(f"tripwire={_dumps(LAST['tripwire'])}")
     print(f"policy={_dumps(LAST['policy'])}")
+    print(f"excluded_hosted={_dumps({HOSTED_NAME[f]: why for f, why in LAST['excluded'].items()})}")
     # One machine-readable line per job (a log scraper or the watchdog greps `pick-runners decision `).
     for key, r in LAST["decisions"].items():
         print(f"pick-runners decision {_dumps(dict(r, key=key))}", file=sys.stderr)
@@ -1954,7 +2121,7 @@ def main(argv):
               f" {n.get('busy')}, queued {n.get('queued')})" + (f": {t['reason']}" if t.get("reason") else ""),
               file=sys.stderr)
     text = table(rows, free, LAST["saturated"], LAST["tripwire"], spilled(LAST["decisions"]), LAST["sources"],
-                 LAST["policy"])
+                 LAST["policy"], LAST["excluded"])
     print(("DRY RUN (no API call)\n" if dry else "") + text, file=sys.stderr)
     summary = env.get("GITHUB_STEP_SUMMARY")
     if summary and not dry:

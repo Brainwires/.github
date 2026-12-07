@@ -2128,5 +2128,262 @@ class PolicyTest(unittest.TestCase):
         self.assertNotIn("::error", out.stderr)
 
 
+def saturation_policy(macos=None, jobs=None, **families):
+    """A PICK_POLICY document with `hosted_saturation` (macos=<entry>, windows=..., linux=...)."""
+    sat = dict(families)
+    if macos is not None:
+        sat["macos"] = macos
+    return {"v": 1, "jobs": jobs or {}, "hosted_saturation": sat}
+
+
+class ExcludeHostedTest(unittest.TestCase):
+    """The reverse spill (2026-12-07): GitHub cancelled macos-15 / macos-latest jobs after ~30 min ("not
+    acquired by Runner of type hosted") while mac-arm could have run them (rtci 47841443344, laufey
+    47884236523, deno 47896869340). An excluded family's jobs wait for our pool instead."""
+
+    BUSY = health({"denext-macos-arm64": entry(1, busy=1), "denext-windows-x64": entry(1, busy=1)})
+    MACS = "a=macos-arm64@macos-15 b=macos-arm64@macos-15 c=macos-arm64@macos-15 d=macos-arm64 e=macos-arm64"
+
+    def ex_env(self, jobs, h=None, exclude="macos", **variables):
+        variables.setdefault("RUNNER_MACOS_ARM", MAC)
+        e = env(jobs, self.BUSY if h is None else h, **variables)
+        if exclude is not None:
+            e["PICK_EXCLUDE_HOSTED"] = exclude
+        return e
+
+    def test_parse(self):
+        self.assertEqual(pr.parse_exclude_hosted("macos, Windows linux"), ({"macos", "windows", "ubuntu"}, []))
+        self.assertEqual(pr.parse_exclude_hosted("ALL"), ({"macos", "windows", "ubuntu"}, []))
+        self.assertEqual(pr.parse_exclude_hosted("ubuntu,,mac"), ({"ubuntu"}, ["mac"]))
+        self.assertEqual(pr.parse_exclude_hosted(""), (set(), []))
+        self.assertEqual(pr.parse_exclude_hosted(None), (set(), []))
+
+    def test_without_it_the_jobs_overflow_to_github(self):
+        plan, _, _, _ = run(self.ex_env(self.MACS, exclude=None))
+        self.assertEqual(plan["c"], "macos-15")
+        self.assertEqual(pr.LAST["excluded"], {})
+
+    def test_every_job_of_the_family_waits_for_our_pool_with_no_depth_limit(self):
+        plan, rows, _, warnings = run(self.ex_env(self.MACS))
+        self.assertEqual([plan[k] for k in "abcde"], [ours(MAC)] * 5)
+        self.assertTrue(all(r[2] == "ours (waits)" and "GitHub-hosted macos is excluded (the exclude_hosted input)" in r[3]
+                            for r in rows), rows)
+        self.assertEqual(pr.LAST["excluded"], {"macos": "the exclude_hosted input"})
+        self.assertEqual(pr.LAST["tripwire"], [])
+        self.assertEqual(pr.LAST["decisions"]["a"]["excluded"], "the exclude_hosted input")
+        self.assertFalse(warnings)
+
+    def test_only_the_excluded_family(self):
+        plan, _, _, _ = run(self.ex_env("m=macos-arm64 w=windows-x64 x=windows-x64", RUNNER_WINDOWS_X64=WIN))
+        self.assertEqual(plan, {"m": ours(MAC), "w": "windows-latest", "x": "windows-latest"})
+        plan, _, _, _ = run(self.ex_env("m=macos-arm64 w=windows-x64 x=windows-x64", exclude="all", RUNNER_WINDOWS_X64=WIN))
+        self.assertEqual(plan, {"m": ours(MAC), "w": ours(WIN), "x": ours(WIN)})
+
+    def test_an_unhealthy_or_paused_pool_still_takes_it(self):
+        for e in (dict(entry(1), ok=False, reason="NOT CLEAN"), entry(1, paused=True)):
+            plan, rows, _, _ = run(self.ex_env("a=macos-arm64", health({"denext-macos-arm64": e})))
+            self.assertEqual(plan["a"], ours(MAC))
+            self.assertEqual(rows[0][2], "ours (waits)")
+
+    def test_stale_health_still_waits(self):
+        plan, rows, _, _ = run(self.ex_env("a=macos-arm64 b=macos-arm64", health({}, age=3600)))
+        self.assertEqual([plan["a"], plan["b"]], [ours(MAC), ours(MAC)])
+
+    def test_a_label_the_fleet_does_not_list_or_that_stalled_goes_to_github(self):
+        plan, rows, _, _ = run(self.ex_env("a=macos-arm64", health({"denext-linux-x64": entry(1)})))
+        self.assertEqual(plan["a"], "macos-latest")
+        self.assertIn("but the fleet does not list denext-macos-arm64", rows[0][3])
+        # a re-run whose previous attempt's job sat on our pool until cancelled (the watchdog's re-route)
+        e = self.ex_env("a=macos-arm64", health({"denext-macos-arm64": entry(1)}))
+        e["GITHUB_RUN_ATTEMPT"] = "2"
+        api = FakeApi(attempt_jobs=[{"conclusion": "cancelled", "runner_name": "", "labels": ["self-hosted", "denext-macos-arm64"]}])
+        plan, rows, _, _ = run(e, get=api)
+        self.assertEqual(plan["a"], "macos-latest")
+        self.assertIn("but denext-macos-arm64 stalled in the previous attempt", rows[0][3])
+
+    def test_the_rules_that_come_first_still_send_it_to_github_and_say_so(self):
+        # an unset pool variable: no pool of ours to wait for
+        plan, rows, _, _ = run(self.ex_env("a=macos-x64", RUNNER_MACOS_ARM=MAC))
+        self.assertEqual(plan["a"], "macos-15-intel")
+        self.assertIn("RUNNER_MACOS_X64 is unset (GitHub-hosted macos is excluded", rows[0][3])
+        # a job our pool cannot hold
+        plan, rows, _, _ = run(self.ex_env("a=macos-arm64+12g"))
+        self.assertEqual(plan["a"], "macos-latest")
+        self.assertIn("needs 12 GB", rows[0][3])
+        self.assertIn("but this rule comes first", rows[0][3])
+        # a fork's pull request
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"pull_request": {"head": {"repo": {"full_name": "someone/denext"}}}}, f)
+        try:
+            e = self.ex_env("a=macos-arm64")
+            e["GITHUB_EVENT_NAME"], e["GITHUB_EVENT_PATH"] = "pull_request", f.name
+            plan, rows, _, _ = run(e)
+        finally:
+            os.unlink(f.name)
+        self.assertEqual(plan["a"], "macos-latest")
+        self.assertIn("a fork's pull request never runs on our runners (GitHub-hosted macos is excluded", rows[0][3])
+
+    def test_pinned_jobs_are_unchanged(self):
+        plan, rows, _, _ = run(self.ex_env("p=macos-arm64! a=macos-arm64"))
+        self.assertEqual(plan, {"p": ours(MAC), "a": ours(MAC)})
+        self.assertEqual(rows[0][2], "ours (pinned)")
+
+    def test_it_holds_past_the_spill_bound(self):
+        # a class with GitHub and a 20-min bound; mac-arm's slot busy for another hour: the bound would spill
+        h = json.dumps({"v": 1, "checked_at": NOW - 60,
+                        "pools": {"denext-macos-arm64": dict(entry(1, busy=1), live=[[NOW - 600, NOW + 3600]], job_s=1800)},
+                        "hosts": {"mac-arm": {"label": "denext-macos-arm64", "ok": True, "paused": False, "slots": 1, "busy": 1}},
+                        "routing": {"v": 1, "classes": [{"labels": ["denext-macos-arm64"], "github": True,
+                                                          "order": ["mac-arm"], "spillAfterMinutes": 20}]}})
+        plan, rows, _, _ = run(self.ex_env("a=macos-arm64", h, exclude=None), now=NOW)
+        self.assertEqual(plan["a"], "macos-latest")
+        self.assertTrue(rows[0][3].startswith("spill:"), rows[0][3])
+        plan, rows, _, _ = run(self.ex_env("a=macos-arm64", h), now=NOW)
+        self.assertEqual(plan["a"], ours(MAC))
+        self.assertIn("GitHub-hosted macos is excluded", rows[0][3])
+
+    def test_the_policys_github_image_keeps_its_image_with_a_warning(self):
+        e = policy_env("a=macos-arm64", rtci({"a": "github:macos-15"}), self.BUSY, RUNNER_MACOS_ARM=MAC)
+        e["PICK_EXCLUDE_HOSTED"] = "macos"
+        plan, rows, _, warnings = run(e)
+        self.assertEqual(plan["a"], "macos-15")
+        self.assertIn("but this rule comes first", rows[0][3])
+        self.assertTrue(any("PICK_POLICY names GitHub's macos-15 although GitHub-hosted macos is excluded" in w
+                            for w in warnings), warnings)
+
+    def test_unknown_entries_warn(self):
+        _, _, _, warnings = run(self.ex_env("a=macos-arm64", exclude="macos,arm"))
+        self.assertTrue(any("unknown exclude_hosted entry 'arm'" in w for w in warnings), warnings)
+        self.assertEqual(pr.LAST["excluded"], {"macos": "the exclude_hosted input"})
+
+    def test_a_workflow_dispatch_input_counts_without_the_action_input(self):
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:
+            json.dump({"inputs": {"exclude_hosted": "macos"}}, f)
+        try:
+            e = self.ex_env("a=macos-arm64 b=macos-arm64", exclude=None)
+            e["GITHUB_EVENT_NAME"], e["GITHUB_EVENT_PATH"] = "workflow_dispatch", f.name
+            plan, _, _, _ = run(e)
+            self.assertEqual([plan["a"], plan["b"]], [ours(MAC), ours(MAC)])
+            # the action's input wins (here: windows only)
+            e["PICK_EXCLUDE_HOSTED"] = "windows"
+            plan, _, _, _ = run(e)
+            self.assertEqual(plan["a"], "macos-latest")
+            # another event: the payload's inputs are not read
+            e.pop("PICK_EXCLUDE_HOSTED")
+            e["GITHUB_EVENT_NAME"] = "push"
+            plan, _, _, _ = run(e)
+            self.assertEqual(plan["a"], "macos-latest")
+        finally:
+            os.unlink(f.name)
+
+    def test_the_error_fallback_keeps_excluded_jobs_on_our_pool(self):
+        jobs, _ = pr.parse_jobs("a=macos-arm64 w=windows-x64 x=macos-x64 p=linux-arm64-desktop!")
+        pools = {n: pr.Pool(n, {"RUNNER_MACOS_ARM": MAC, "RUNNER_WINDOWS_X64": WIN}) for n in
+                 ("macos-arm64", "windows-x64", "macos-x64", "linux-arm64-desktop")}
+        plan = pr.fallback_plan(jobs, pools, False, excluded={"macos": "x"})
+        self.assertEqual(plan["a"], ours(MAC))
+        self.assertEqual(plan["w"], "windows-latest")
+        self.assertEqual(plan["x"], "macos-15-intel")  # RUNNER_MACOS_X64 unset: no pool of ours
+        self.assertEqual(plan["p"], ["self-hosted", "denext-linux-arm64-desktop"])
+
+
+class HostedSaturationTest(unittest.TestCase):
+    """PICK_POLICY's `hosted_saturation`, written by the fleet watchdog (denext-internal ops/runners,
+    lib/hosted_saturation.sh): a live entry excludes the family for every run, and for the runs it lists
+    after it expired too."""
+
+    RUNS = [{"repo": "Brainwires/rtci", "run_id": 47841443344, "seen": NOW - 4000}]
+
+    def sat(self, policy, repo="Brainwires/rtci", run_id="47841443344", now=NOW):
+        warnings = []
+        value = policy if isinstance(policy, str) else json.dumps(policy)
+        return pr.hosted_saturation(value, now, repo, run_id, warnings.append), warnings
+
+    def test_a_live_entry_excludes_the_family_for_every_run(self):
+        got, w = self.sat(saturation_policy({"since": NOW - 600, "last_seen": NOW - 60, "expires": NOW + 1740,
+                                             "reason": "a job queued 12 min on GitHub's macos-15", "runs": []}),
+                          repo="Brainwires/denext", run_id="1")
+        self.assertEqual(list(got), ["macos"])
+        self.assertIn("until 29 min from now: a job queued 12 min on GitHub's macos-15", got["macos"])
+        self.assertEqual(w, [])
+
+    def test_an_expired_entry_excludes_only_the_runs_it_lists(self):
+        p = saturation_policy({"since": NOW - 5000, "last_seen": NOW - 4000, "expires": NOW - 2200, "runs": self.RUNS})
+        self.assertEqual(self.sat(p, repo="Brainwires/denext", run_id="1")[0], {})
+        got, _ = self.sat(p)
+        self.assertIn("names this run", got["macos"])
+        self.assertIn("macos", self.sat(p, repo="brainwires/RTCI")[0])  # the repository case-insensitive
+        self.assertEqual(self.sat(p, repo="Brainwires/laufey")[0], {})  # the same id in another repository: no
+        self.assertEqual(self.sat(p, run_id="")[0], {})
+
+    def test_families_and_malformed_values(self):
+        live = {"expires": NOW + 60}
+        got, w = self.sat(saturation_policy(live, windows=live, linux=live, ubuntu=live, solaris=live))
+        self.assertEqual(set(got), {"macos", "windows", "ubuntu"})
+        self.assertEqual(len(w), 2)  # ubuntu and solaris are not keys of hosted_saturation
+        self.assertEqual(self.sat(saturation_policy("x"))[0], {})
+        self.assertEqual(self.sat({"v": 1, "jobs": {}, "hosted_saturation": []}), ({}, [
+            "pick-runners: PICK_POLICY's hosted_saturation is not an object: ignored"]))
+        for value in ("", "not json", json.dumps({"v": 2, "hosted_saturation": {"macos": live}}),
+                      json.dumps({"v": 1, "jobs": {}}), json.dumps([1])):
+            self.assertEqual(self.sat(value), ({}, []), value)
+        self.assertEqual(pr.hosted_saturation(None, NOW, "r", "1"), {})
+        # expires missing or not a number: only the runs list counts
+        self.assertEqual(self.sat(saturation_policy({"expires": "soon", "runs": []}))[0], {})
+
+    def test_the_picker_keeps_macos_jobs_on_our_pool(self):
+        p = saturation_policy({"since": NOW - 600, "last_seen": NOW, "expires": NOW + 1800,
+                               "reason": "GitHub could not acquire a hosted runner", "runs": []},
+                              jobs={"Brainwires/rtci": {"cargo.yml": {"wasm": "linux-x64"}}})
+        e = policy_env("mac=macos-arm64@macos-15 m2=macos-arm64@macos-15 m3=macos-arm64@macos-15", p,
+                       health({"denext-macos-arm64": entry(1, busy=1), "denext-linux-x64": entry(3)}),
+                       RUNNER_MACOS_ARM=MAC, RUNNER_LINUX_X64=LINUX)
+        plan, rows, _, warnings = run(e)
+        self.assertEqual(plan, {"mac": ours(MAC), "m2": ours(MAC), "m3": ours(MAC), "wasm": ours(LINUX)})
+        self.assertIn("PICK_POLICY hosted_saturation until 30 min from now", pr.LAST["excluded"]["macos"])
+        self.assertFalse([w for w in warnings if "PICK_POLICY" in w], warnings)
+
+    def test_a_rerun_of_a_listed_run_after_expiry(self):
+        p = saturation_policy({"since": NOW - 5000, "last_seen": NOW - 4000, "expires": NOW - 2200, "runs": self.RUNS})
+        e = policy_env("mac=macos-arm64@macos-15", p, health({"denext-macos-arm64": entry(1, busy=1)}), RUNNER_MACOS_ARM=MAC)
+        e["GITHUB_RUN_ID"], e["GITHUB_RUN_ATTEMPT"] = "47841443344", "2"
+        plan, _, _, _ = run(e, get=FakeApi(attempt_jobs=[]))
+        self.assertEqual(plan["mac"], ours(MAC))
+        e["GITHUB_RUN_ID"] = "47841443345"
+        plan, _, _, _ = run(e, get=FakeApi(attempt_jobs=[]))
+        self.assertEqual(plan["mac"], "macos-15")
+
+    def test_the_input_and_the_policy_together(self):
+        p = saturation_policy({"expires": NOW + 600})
+        e = policy_env("m=macos-arm64 w=windows-x64", p, ExcludeHostedTest.BUSY, RUNNER_MACOS_ARM=MAC,
+                       RUNNER_WINDOWS_X64=WIN)
+        e["PICK_EXCLUDE_HOSTED"] = "windows,macos"
+        plan, _, _, _ = run(e)
+        self.assertEqual(plan, {"m": ours(MAC), "w": ours(WIN)})
+        # the input's reason wins for a family both name
+        self.assertEqual(pr.LAST["excluded"], {"macos": "the exclude_hosted input", "windows": "the exclude_hosted input"})
+
+    def test_cli_output_and_table(self):
+        e = dict(os.environ)
+        now = int(__import__("time").time())
+        e.update(env("a=macos-arm64 b=macos-arm64", json.dumps(
+            {"v": 1, "checked_at": now, "pools": {"denext-macos-arm64": entry(1, busy=1)}}),
+            max_wait=OLD_RULE, RUNNER_MACOS_ARM=MAC,
+            PICK_POLICY=json.dumps(saturation_policy({"expires": now + 1800, "reason": "queued 12 min"}))))
+        e["PICK_DRY_RUN"] = "true"
+        e.pop("GITHUB_EVENT_PATH", None)
+        out = subprocess.run([sys.executable, "-I", pr.__file__], env=e, capture_output=True, text=True, check=True)
+        lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
+        self.assertEqual(json.loads(lines["plan"]), {"a": ours(MAC), "b": ours(MAC)})
+        self.assertEqual(json.loads(lines["hosted"]), [])
+        self.assertEqual(list(json.loads(lines["excluded_hosted"])), ["macos"])
+        self.assertIn("GitHub-hosted excluded (jobs wait for our pools): macos (PICK_POLICY hosted_saturation", out.stderr)
+        e["PICK_VARS"] = json.dumps({k: v for k, v in json.loads(e["PICK_VARS"]).items() if k != "PICK_POLICY"})
+        e["PICK_EXCLUDE_HOSTED"] = "linux"
+        out = subprocess.run([sys.executable, "-I", pr.__file__], env=e, capture_output=True, text=True, check=True)
+        lines = dict(l.split("=", 1) for l in out.stdout.splitlines())
+        self.assertEqual(json.loads(lines["excluded_hosted"]), {"linux": "the exclude_hosted input"})
+
+
 if __name__ == "__main__":
     unittest.main()
