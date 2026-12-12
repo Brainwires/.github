@@ -155,7 +155,7 @@ Modern software engineering is fragmented across a dozen disconnected windows: a
 | **[rsqlite-wasm](https://github.com/Brainwires/rsqlite-wasm)** | Rust / WASM | WebAssembly SQLite with built-in vector search powering browser-side data tooling. |
 | **[opfs-extension](https://github.com/Brainwires/opfs-extension)** | TypeScript | Chrome DevTools extension for browsing &amp; editing any origin's OPFS, including a full SQLite IDE (`npx brainwires-opfs`). |
 | **[compute-engine](https://github.com/Brainwires/compute-engine)** | Rust / WASM | 400+ mathematical operations (calculus, tensors, linear algebra, physics) exposed via Rust, JSON, WASM &amp; MCP. |
-| **[ParolNet](https://github.com/Brainwires/parol-social)** | Rust | Decentralized, censorship-resistant communication platform with cryptographic device identities, onion routing &amp; decoy mode. |
+| **[RTCI Chat](https://github.com/Brainwires/rtci-chat)** | Rust | Decentralized, censorship-resistant E2EE messaging &amp; WebRTC calls powered by `rtci` — cryptographic device identities, MLS groups, onion routing &amp; decoy mode. |
 
 ---
 
