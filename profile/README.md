@@ -26,9 +26,9 @@ Modern software engineering is fragmented across a dozen disconnected windows: a
 
 **Brainwires is building the cohesive alternative — open source, local-first, and engineered from the ground up for humans working alongside AI agents:**
 
-- **[Qutty](https://github.com/Brainwires/qutty)** sits at the center as the **one-stop tiling developer workspace and upcoming IDE for [Denext](https://github.com/Brainwires/denext)** — combining terminals, headless coding agents, built-in VS Code-style editors (Code, Markdown Preview, Markdown WYSIWYG, and Hex), Visual Studio-parity Source Control, native web browser tiles, zero-install remote desktops (ReachMyDevice, VNC, RDP), and live **Fleet** CI control inside one fast window.
+- **[Qutty](https://github.com/Brainwires/qutty)** sits at the center as the **one-stop tiling developer workspace and upcoming IDE for [Denext](https://github.com/Brainwires/denext)** — combining terminals, headless coding agents, built-in VS Code-style editors (Code, Markdown Preview, Markdown WYSIWYG, and Hex), Visual Studio-parity Source Control, native web browser tiles, zero-install remote desktops (RTCI Access, VNC, RDP), and live **Fleet** CI control inside one fast window.
 - **[Denext](https://github.com/Brainwires/denext)** lets you write an app once in TypeScript/Deno and ship natively to web, macOS, Windows, Linux, iOS, and Android — with zero runtime npm bloat and Qutty itself serving as our flagship production desktop proof-point.
-- **[Fleet](https://github.com/Brainwires/fleet)**, **[ReachMyDevice](https://github.com/Brainwires/reachmydevice)**, **[Rullama](https://github.com/Brainwires/rullama)**, **[Thalora](https://github.com/Brainwires/thalora-web-browser)**, **[Brainwires Framework](https://github.com/Brainwires/rullama-framework)**, and **[rtci](https://github.com/Brainwires/rtci)** power the infrastructure beneath — CI runner control, E2E-encrypted remote access, local WebGPU inference, pure-Rust headless browsing, and sans-IO WebRTC.
+- **[Fleet](https://github.com/Brainwires/fleet)**, **[RTCI Access](https://github.com/Brainwires/rtci-access)**, **[Rullama](https://github.com/Brainwires/rullama)**, **[Thalora](https://github.com/Brainwires/thalora-web-browser)**, **[Brainwires Framework](https://github.com/Brainwires/rullama-framework)**, and **[rtci](https://github.com/Brainwires/rtci)** power the infrastructure beneath — CI runner control, E2E-encrypted remote access, local WebGPU inference, pure-Rust headless browsing, and sans-IO WebRTC.
 
 <div align="center">
   <img src="./assets/brainwires-ecosystem.jpg" alt="Brainwires Ecosystem Architecture — Qutty at the center connecting Denext, Fleet, ReachMyDevice, Rullama, Thalora, Brainwires Framework, and rtci" width="96%" />
@@ -58,7 +58,7 @@ Modern software engineering is fragmented across a dozen disconnected windows: a
         <li><strong>Built-in Editors:</strong> VS Code-style Code/Text editor, split Markdown Preview, Markdown WYSIWYG editor, and Hex viewer/editor.</li>
         <li><strong>Visual Studio-Parity Source Control:</strong> Unified &amp; side-by-side diffs, hunk staging, 3-way conflict resolution (Ours/Theirs/Both), commit search, cherry-pick/revert/reset, merge/rebase, tags &amp; worktrees.</li>
         <li><strong>AI-Native Hub:</strong> Headless Claude Code, Codex, Ollama &amp; ACP tiles, per-terminal MCP server, Agent Mode sandbox, and voice companion.</li>
-        <li><strong>Fleet + Remote + Web Built In:</strong> Interactive Fleet CI dashboard tile, native WebView browser tiles, zero-install ReachMyDevice, VNC (RFB 3.8), and Windows RDP managers.</li>
+        <li><strong>Fleet + Remote + Web Built In:</strong> Interactive Fleet CI dashboard tile, native WebView browser tiles, zero-install RTCI Access, VNC (RFB 3.8), and Windows RDP managers.</li>
       </ul>
       <p><a href="https://qutty.org">qutty.org</a> · <code>brew install --cask brainwires/tap/qutty</code></p>
     </td>
@@ -86,14 +86,14 @@ Modern software engineering is fragmented across a dozen disconnected windows: a
       <p><a href="https://github.com/Brainwires/fleet/releases">Releases</a> · <a href="https://github.com/Brainwires/gh-pro">gh-pro Hub</a></p>
     </td>
     <td width="50%" valign="top">
-      <h3><a href="https://github.com/Brainwires/reachmydevice">ReachMyDevice</a></h3>
-      <p><strong>End-to-end-encrypted WebRTC remote desktop — built straight into Qutty or self-hosted.</strong></p>
+      <h3><a href="https://github.com/Brainwires/rtci-access">RTCI Access</a></h3>
+      <p><strong>End-to-end-encrypted WebRTC remote desktop powered by <code>rtci 1.0</code> — built straight into Qutty or self-hosted.</strong></p>
       <ul>
-        <li><strong>Cryptographic Host Verification:</strong> Ed25519 v3 host proofs, TOFU key pinning, and SAS verification codes over WebRTC.</li>
-        <li><strong>Zero-Install Client in Qutty:</strong> Sign in at <code>reachmy.dev</code>, open the console internally, and tile remote desktops alongside local terminals.</li>
-        <li><strong>Self-Host Everything:</strong> Deploy lightweight <code>rmdd</code> host agents and your own rendezvous + TURN server with full control.</li>
+        <li><strong>Cryptographic Host Verification:</strong> Ed25519 v3 host proofs, TOFU key pinning, SAS verification codes, and discoverable WebAuthn passkeys.</li>
+        <li><strong>Zero-Install Client in Qutty &amp; Browser:</strong> Sign in at <code>reachmy.dev</code>, open the console internally, and tile remote desktops alongside local terminals with crisp native-res zoomed text.</li>
+        <li><strong>Self-Host Everything:</strong> Deploy lightweight <code>rtci-accessd</code> host agents (HW VideoToolbox/VA-API/NVENC/Media Foundation H.264) and your own rendezvous + TURN server.</li>
       </ul>
-      <p><a href="https://github.com/Brainwires/reachmydevice">github.com/Brainwires/reachmydevice</a></p>
+      <p><a href="https://reachmy.dev">reachmy.dev</a> · <a href="https://github.com/Brainwires/rtci-access">github.com/Brainwires/rtci-access</a></p>
     </td>
   </tr>
   <tr>
@@ -130,14 +130,14 @@ Modern software engineering is fragmented across a dozen disconnected windows: a
       <p><a href="https://thalora.dev">thalora.dev</a> · <a href="https://crates.io/crates/thalora">crates.io</a></p>
     </td>
     <td width="50%" valign="top">
-      <h3><a href="https://github.com/Brainwires/rtci">rtci</a></h3>
-      <p><strong>Clean, sans-IO WebRTC engine in pure Rust with C/FFI bindings for JS runtimes.</strong></p>
+      <h3><a href="https://github.com/Brainwires/rtci">rtci 1.0</a></h3>
+      <p><strong>Production 1.0 sans-IO WebRTC engine in Rust — #1 across all 7 WebRTC stacks on loopback, WAN, TURN, and live SFU benchmarks.</strong></p>
       <ul>
-        <li><strong>Deterministic Sans-IO Core:</strong> Testable ICE, DTLS, SCTP, SRTP, and media state machines cleanly separated from host I/O.</li>
-        <li><strong>Host &amp; FFI Ecosystem:</strong> Paired with <a href="https://github.com/Brainwires/rtci-host">rtci-host</a>, <a href="https://github.com/Brainwires/rtci-ffi">rtci-ffi</a>, and memory-zeroizing <a href="https://github.com/Brainwires/rtci-ring">rtci-ring</a>.</li>
-        <li><strong>Powers Real-Time Apps:</strong> Built for low-latency remote desktop, peer-to-peer data channels, and embedded runtimes.</li>
+        <li><strong>26 Unified 1.0.0 Crates:</strong> Sans-IO ICE, DTLS 1.3 (Post-Quantum ML-KEM / CNSA 2.0 / FIPS 140-3), SCTP, SRTP/SFrame, SFU, WHIP/WHEP, TURN, HW video/audio, and C11 FFI (<code>rtci-c</code>).</li>
+        <li><strong>Complete Ecosystem:</strong> Paired with <a href="https://github.com/Brainwires/rtci-access">RTCI Access</a>, <a href="https://github.com/Brainwires/rtci-chat">RTCI Chat</a>, <a href="https://github.com/Brainwires/rtci-host">rtci-host</a>, <a href="https://github.com/Brainwires/rtci-ffi">rtci-ffi</a>, and memory-zeroizing <a href="https://github.com/Brainwires/rtci-ring">rtci-ring</a>.</li>
+        <li><strong>Verified &amp; Reproducible:</strong> 8,700+ tests, 169 fuzz targets, 6-browser cross-platform CI interop, and 114-spec conformance audit.</li>
       </ul>
-      <p><a href="https://rtci.dev">rtci.dev</a></p>
+      <p><a href="https://rtci.dev">rtci.dev</a> · <a href="https://crates.io/crates/rtci">crates.io</a> · <a href="https://rtci.dev/docs/benchmarks">benchmarks</a></p>
     </td>
   </tr>
 </table>
