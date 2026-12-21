@@ -6,15 +6,15 @@
 
 <br />
 
-<h3>Real-time connectivity infrastructure, hosted services, and Rust/Deno developer tools.</h3>
+<h3>Real-time connectivity infrastructure, hosted services, and AI-native developer workspaces.</h3>
 
 <p>
   <a href="https://reachmy.dev"><img src="https://img.shields.io/badge/Hosted_Remote_Desktop-reachmy.dev-4f8cff?style=for-the-badge" alt="reachmy.dev" /></a>
-  <a href="https://www.rtci.dev"><img src="https://img.shields.io/badge/WebRTC_Engine-rtci.dev-14b8a6?style=for-the-badge" alt="rtci.dev" /></a>
-  <a href="https://brainwires.net"><img src="https://img.shields.io/badge/Website-brainwires.net-334155?style=for-the-badge" alt="brainwires.net" /></a>
   <a href="https://qutty.org"><img src="https://img.shields.io/badge/Workspace-qutty.org-0f766e?style=for-the-badge" alt="qutty.org" /></a>
+  <a href="https://www.rtci.dev"><img src="https://img.shields.io/badge/WebRTC_Engine-rtci.dev-14b8a6?style=for-the-badge" alt="rtci.dev" /></a>
   <a href="https://denext.dev"><img src="https://img.shields.io/badge/Framework-denext.dev-d97706?style=for-the-badge" alt="denext.dev" /></a>
   <a href="https://rullama.com"><img src="https://img.shields.io/badge/Local_AI-rullama.com-7c3aed?style=for-the-badge" alt="rullama.com" /></a>
+  <a href="https://brainwires.net"><img src="https://img.shields.io/badge/Website-brainwires.net-334155?style=for-the-badge" alt="brainwires.net" /></a>
   <a href="https://youtube.com/@BrainwiresCortex"><img src="https://img.shields.io/badge/YouTube-@BrainwiresCortex-dc2626?style=for-the-badge" alt="YouTube" /></a>
 </p>
 
@@ -38,6 +38,20 @@ Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access
 
 ---
 
+## [Qutty](https://github.com/Brainwires/qutty) — Tiling Developer Workspace &amp; Coding-Agent Hub
+
+A fast, all-in-one tiling workspace for macOS and Linux ([qutty.org](https://qutty.org)) built for humans working alongside coding agents — bringing terminals, editors, source control, browser tiles, remote desktops, and live CI monitoring into a single window.
+
+- **Coding-Agent Native:** First-class GUI around Claude Code, Codex, and other harnesses, with a unified agent hub, MCP integration, and a voice companion.
+- **All-in-One Workspace:** Persistent shells that survive quitting, dynamic tiling &amp; saved layouts, built-in Code / Markdown Preview / Markdown WYSIWYG / Hex editors, Source Control, native browser tiles, remote desktop (`RTCI Access`, VNC, RDP), and live [`Fleet`](https://github.com/Brainwires/fleet) CI control.
+- **Flagship Denext App:** Built with [`Denext`](https://github.com/Brainwires/denext) and installable via Homebrew (`Brainwires/homebrew-tap`).
+
+<div align="center">
+  <img src="./assets/qutty-workspace.jpg" alt="Qutty Workspace — Code/Markdown/Hex Editors, Coding Agents & MCP Hub, Source Control, and Live Fleet CI Dashboard" width="96%" />
+</div>
+
+---
+
 ## Real-Time Communications (`rtci` Ecosystem)
 
 | Repository | Language | What It Does |
@@ -51,12 +65,11 @@ Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access
 
 ---
 
-## Developer Platforms &amp; AI Frameworks
+## Frameworks, AI &amp; DevOps Platforms
 
 | Repository | Language | What It Does |
 | :--- | :---: | :--- |
 | **[rullama-framework](https://github.com/Brainwires/rullama-framework)** | Rust / Deno | Modular framework for building AI applications and agent workflows in Rust (with a Deno subset) — foundation behind [Rullama](https://github.com/Brainwires/rullama) ([rullama.com](https://rullama.com)) and [brainwires.dev](https://brainwires.dev). |
-| **[qutty](https://github.com/Brainwires/qutty)** | TypeScript | Tiling terminal and developer workspace for macOS and Linux built for coding agents (Claude Code, Codex, agent hub, voice companion, built-in browser tiles, and persistent shells). See [qutty.org](https://qutty.org). |
 | **[denext](https://github.com/Brainwires/denext)** | TypeScript | Write-once Deno framework targeting web, iOS, Android, macOS, Windows, and Linux with Next.js/React/Expo-compatible APIs, built-in auth, and a Supabase-compatible backend. See [denext.dev](https://denext.dev). |
 | **[fleet](https://github.com/Brainwires/fleet)** · **[gh-pro](https://github.com/Brainwires/gh-pro)** | TypeScript | Tray app, MCP servers, and shared GitHub webhook event hub for monitoring GitHub Actions and self-hosted runner pools. |
 
@@ -72,7 +85,7 @@ Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access
 
 ## Active Libraries, SDKs &amp; MCP Tools
 
-Public packages and developer tools with recent development activity:
+Public packages and developer tools with recent commits:
 
 | Repository | Language | What It Does |
 | :--- | :---: | :--- |
@@ -88,6 +101,6 @@ Public packages and developer tools with recent development activity:
 
 <div align="center">
 
-**[reachmy.dev](https://reachmy.dev)** &nbsp;&middot;&nbsp; **[rtci.dev](https://www.rtci.dev)** &nbsp;&middot;&nbsp; **[brainwires.net](https://brainwires.net)** &nbsp;&middot;&nbsp; **[YouTube @BrainwiresCortex](https://youtube.com/@BrainwiresCortex)** &nbsp;&middot;&nbsp; **[support@brainwires.net](mailto:support@brainwires.net)**
+**[reachmy.dev](https://reachmy.dev)** &nbsp;&middot;&nbsp; **[qutty.org](https://qutty.org)** &nbsp;&middot;&nbsp; **[rtci.dev](https://www.rtci.dev)** &nbsp;&middot;&nbsp; **[brainwires.net](https://brainwires.net)** &nbsp;&middot;&nbsp; **[YouTube @BrainwiresCortex](https://youtube.com/@BrainwiresCortex)** &nbsp;&middot;&nbsp; **[support@brainwires.net](mailto:support@brainwires.net)**
 
 </div>
