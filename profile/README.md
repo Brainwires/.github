@@ -1,66 +1,93 @@
 <div align="center">
 
-# Brainwires
+<picture>
+  <img src="./assets/brainwires-hero.jpg" alt="Brainwires" width="100%" />
+</picture>
 
-**Real-time connectivity infrastructure and hosted services in Rust.**
+<br />
+
+<h3>Real-time connectivity infrastructure, hosted services, and Rust/Deno developer tools.</h3>
 
 <p>
   <a href="https://reachmy.dev"><img src="https://img.shields.io/badge/Hosted_Remote_Desktop-reachmy.dev-4f8cff?style=for-the-badge" alt="reachmy.dev" /></a>
   <a href="https://www.rtci.dev"><img src="https://img.shields.io/badge/WebRTC_Engine-rtci.dev-14b8a6?style=for-the-badge" alt="rtci.dev" /></a>
   <a href="https://brainwires.net"><img src="https://img.shields.io/badge/Website-brainwires.net-334155?style=for-the-badge" alt="brainwires.net" /></a>
-  <a href="mailto:support@brainwires.net"><img src="https://img.shields.io/badge/Contact-support%40brainwires.net-0ea5e9?style=for-the-badge" alt="Contact" /></a>
+  <a href="https://qutty.org"><img src="https://img.shields.io/badge/Workspace-qutty.org-0f766e?style=for-the-badge" alt="qutty.org" /></a>
+  <a href="https://denext.dev"><img src="https://img.shields.io/badge/Framework-denext.dev-d97706?style=for-the-badge" alt="denext.dev" /></a>
+  <a href="https://rullama.com"><img src="https://img.shields.io/badge/Local_AI-rullama.com-7c3aed?style=for-the-badge" alt="rullama.com" /></a>
+  <a href="https://youtube.com/@BrainwiresCortex"><img src="https://img.shields.io/badge/YouTube-@BrainwiresCortex-dc2626?style=for-the-badge" alt="YouTube" /></a>
 </p>
 
 </div>
 
 ---
 
-## Hosted Products
+## Hosted Products &amp; Infrastructure
 
-### [ReachMyDevice](https://reachmy.dev) — Hosted E2EE Remote Desktop & KVM-over-IP
-Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access). Install a lightweight host agent on macOS or Linux and connect from the native GPU viewer or a **no-install browser viewer** with WebAuthn passkeys.
+### [ReachMyDevice](https://reachmy.dev) — Hosted E2EE Remote Desktop &amp; KVM-over-IP
+
+Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access). Install a lightweight host agent on macOS or Linux and connect from the native GPU viewer or a no-install browser viewer with WebAuthn passkeys.
 
 - **End-to-end encrypted:** Media (`DTLS-SRTP`) and input/control (`SCTP`) are encrypted host-to-viewer; rendezvous and TURN relays only ever see ciphertext.
-- **Free direct P2P & self-hostable:** Direct LAN/STUN sessions are always free, or self-host the open-source rendezvous on your own VPS.
+- **Free direct P2P &amp; self-hostable:** Direct LAN/STUN sessions are always free, or self-host the open-source stack on your own VPS with Docker.
 - **Managed TURN Relay Plans:**
   - **Individual:** `$9/mo` (`$48 / 6-mo` or `$79/yr`) — 1 user, unlimited devices, 3 concurrent relayed sessions (5 on annual).
   - **Team / MSP:** `$49/mo` (`$264 / 6-mo` or `$468/yr`) — flat price for up to 10 seats, shared device fleet, 10 concurrent relays per member.
-  - **Platform / OEM:** `$299+/mo` — embed white-label remote desktop & KVM into robotics, kiosk, IoT, or SaaS products using offline HS256 JWTs (zero end-user PII stored on Brainwires servers).
+  - **Platform / OEM:** `$299+/mo` — embed white-label remote desktop &amp; KVM into robotics, kiosk, IoT, or SaaS products using offline HS256 JWTs (zero end-user PII stored on Brainwires servers).
+- **Managed &amp; BYOC RTC (`RTCI Cloud`):** Dedicated or Bring-Your-Own-Cloud TURN, SFU, WHIP/WHEP, and recording deployments in your VPC or on-prem hardware — including `aws-lc-fips` (FIPS 140-3) and CNSA 2.0 cipher-suite configurations. Contact [support@brainwires.net](mailto:support@brainwires.net).
 
 ---
 
-## Open-Source RTC Stack
+## Real-Time Communications (`rtci` Ecosystem)
 
-| Repository | What It Does |
-| :--- | :--- |
-| **[`rtci`](https://github.com/Brainwires/rtci)** | Sans-I/O WebRTC implementation in Rust (`1.2`, MIT / Apache-2.0): ICE, DTLS 1.2/1.3 (including hybrid post-quantum & optional FIPS 140-3 via `aws-lc-fips`), SRTP/SFrame, SCTP, SFU, WHIP/WHEP, hardened TURN + optional Linux eBPF XDP offload, recording, ingest, and C11/C++17 FFI (`rtci-c`). See [benchmarks](https://www.rtci.dev/) and browser interop matrix on [rtci.dev](https://www.rtci.dev/). |
-| **[`rtci-access`](https://github.com/Brainwires/rtci-access)** | Cross-platform, self-hostable E2EE remote desktop & KVM-over-IP powering [reachmy.dev](https://reachmy.dev). |
-| **[`rtci-live`](https://github.com/Brainwires/rtci-live)** | Ultra-low-latency WHIP/WHEP live broadcasting, live WebM/fMP4 recording, and moderated DataChannel chat. |
-| **[`rtci-chat`](https://github.com/Brainwires/rtci-chat)** | Decentralized, account-free E2EE voice, video, messaging, and file transfer. |
-| **[`rtci-host`](https://github.com/Brainwires/rtci-host)** & **[`rtci-ffi`](https://github.com/Brainwires/rtci-ffi)** | Async socket/media host driver and dynamic FFI bindings for JavaScript and native runtimes. |
-
----
-
-## Enterprise & Managed Infrastructure
-
-- **Embedded / OEM Remote Access:** Multi-tenant relay & signaling API on [reachmy.dev](https://reachmy.dev) with offline JWT authentication, live session activity API, and per-tenant concurrency ceilings.
-- **Managed & BYOC RTC (`RTCI Cloud`):** Dedicated or Bring-Your-Own-Cloud TURN, SFU, WHIP/WHEP, and recording deployments running in your VPC or on-prem hardware—including `aws-lc-fips` (FIPS 140-3) and CNSA 2.0 cipher-suite configurations.
-- Reach out at **[support@brainwires.net](mailto:support@brainwires.net)** for Platform/OEM access or BYOC pilots.
+| Repository | Language | What It Does |
+| :--- | :---: | :--- |
+| **[rtci](https://github.com/Brainwires/rtci)** | Rust | Sans-I/O WebRTC implementation (`1.2`, MIT / Apache-2.0): ICE, DTLS 1.2/1.3 (hybrid PQ &amp; optional FIPS 140-3 via `aws-lc-fips`), SRTP/SFrame, SCTP, SFU, WHIP/WHEP, hardened TURN + optional Linux eBPF XDP offload, recording, ingest, and C11/C++17 FFI (`rtci-c`). See [rtci.dev](https://www.rtci.dev). |
+| **[rtci-access](https://github.com/Brainwires/rtci-access)** | Rust | Cross-platform, self-hostable E2EE remote desktop &amp; KVM-over-IP powering [reachmy.dev](https://reachmy.dev). |
+| **[rtci-live](https://github.com/Brainwires/rtci-live)** | Rust | Ultra-low-latency WHIP/WHEP live broadcasting, WebM/fMP4 recording, server-authoritative moderated chat, and SFrame-authenticated P2P CDN (`rtci-swarm`). |
+| **[rtci-chat](https://github.com/Brainwires/rtci-chat)** | Rust | Decentralized, censorship-resistant E2EE messaging &amp; WebRTC calls ([parol.social](https://parol.social)). |
+| **[rtci-host](https://github.com/Brainwires/rtci-host)** · **[rtci-ffi](https://github.com/Brainwires/rtci-ffi)** · **[rtci-ring](https://github.com/Brainwires/rtci-ring)** | Rust | Async socket/media host driver, dynamic FFI bindings for JS/native runtimes, and memory-zeroizing `ring` fork. |
+| **[rtci-chrome-ext](https://github.com/Brainwires/rtci-chrome-ext)** · **[chromium-rtci](https://github.com/Brainwires/chromium-rtci)** *(experimental)* | JS / Rust | Chrome MV3 extension and Chromium patch-overlay swapping `libwebrtc` for native `rtci` with head-to-head benchmarks. |
 
 ---
 
-## Selected Community Crates
+## Developer Platforms &amp; AI Frameworks
 
-Alongside our real-time infrastructure, Brainwires maintains a few standalone open-source Rust crates:
+| Repository | Language | What It Does |
+| :--- | :---: | :--- |
+| **[rullama-framework](https://github.com/Brainwires/rullama-framework)** | Rust / Deno | Modular framework for building AI applications and agent workflows in Rust (with a Deno subset) — foundation behind [Rullama](https://github.com/Brainwires/rullama) ([rullama.com](https://rullama.com)) and [brainwires.dev](https://brainwires.dev). |
+| **[qutty](https://github.com/Brainwires/qutty)** | TypeScript | Tiling terminal and developer workspace for macOS and Linux built for coding agents (Claude Code, Codex, agent hub, voice companion, built-in browser tiles, and persistent shells). See [qutty.org](https://qutty.org). |
+| **[denext](https://github.com/Brainwires/denext)** | TypeScript | Write-once Deno framework targeting web, iOS, Android, macOS, Windows, and Linux with Next.js/React/Expo-compatible APIs, built-in auth, and a Supabase-compatible backend. See [denext.dev](https://denext.dev). |
+| **[fleet](https://github.com/Brainwires/fleet)** · **[gh-pro](https://github.com/Brainwires/gh-pro)** | TypeScript | Tray app, MCP servers, and shared GitHub webhook event hub for monitoring GitHub Actions and self-hosted runner pools. |
 
-- **[`ratatui-interact`](https://github.com/Brainwires/ratatui-interact)** — Interactive TUI widgets and focus/mouse management for `ratatui`.
-- **[`rust-supabase-client`](https://github.com/Brainwires/rust-supabase-client)** — Full-featured community Supabase SDK for Rust (`supabase-client-sdk`).
+---
+
+## Experimental
+
+| Repository | Language | What It Does |
+| :--- | :---: | :--- |
+| **[thalora-web-browser](https://github.com/Brainwires/thalora-web-browser)** *(experimental)* | Rust | Experimental pure-Rust web browser exploring GPUI rendering, an embedded V8/Deno page runtime, and agent-native browsing. |
+
+---
+
+## Active Libraries, SDKs &amp; MCP Tools
+
+Public packages and developer tools with recent development activity:
+
+| Repository | Language | What It Does |
+| :--- | :---: | :--- |
+| **[rust-supabase-client](https://github.com/Brainwires/rust-supabase-client)** | Rust | Unofficial full-featured Supabase client SDK for Rust (`supabase-client-sdk`). |
+| **[ratatui-interact](https://github.com/Brainwires/ratatui-interact)** | Rust | Interactive TUI widgets, focus management, mouse handling, dialogs, tree views, and file explorer for `ratatui` ([docs.rs](https://docs.rs/ratatui-interact)). |
+| **[project-rag](https://github.com/Brainwires/project-rag)** | Rust | MCP server for semantic codebase and git-history RAG using FastEmbed + LanceDB with hybrid vector + BM25 search. |
+| **[jevwire](https://github.com/Brainwires/jevwire)** | TypeScript | Jev decision layer for AI agents: MCP server, embeddable `DecisionModel` library, and escalate-only Claude Code plugin. |
+| **[react-skia-pack](https://github.com/Brainwires/react-skia-pack)** | TypeScript | GPU-accelerated React component library built on Google Skia via CanvasKit. |
+| **[rsqlite-wasm](https://github.com/Brainwires/rsqlite-wasm)** | Rust / WASM | WebAssembly SQLite with built-in vector database support. |
+| **[compute-engine](https://github.com/Brainwires/compute-engine)** | Rust / WASM | Computational engine with 400+ math, physics, and chemistry operations exposed via Rust, JSON, WASM, and MCP. |
 
 ---
 
 <div align="center">
-  <a href="https://reachmy.dev">reachmy.dev</a> &nbsp;&middot;&nbsp;
-  <a href="https://www.rtci.dev">rtci.dev</a> &nbsp;&middot;&nbsp;
-  <a href="https://brainwires.net">brainwires.net</a> &nbsp;&middot;&nbsp;
-  <a href="mailto:support@brainwires.net">support@brainwires.net</a>
+
+**[reachmy.dev](https://reachmy.dev)** &nbsp;&middot;&nbsp; **[rtci.dev](https://www.rtci.dev)** &nbsp;&middot;&nbsp; **[brainwires.net](https://brainwires.net)** &nbsp;&middot;&nbsp; **[YouTube @BrainwiresCortex](https://youtube.com/@BrainwiresCortex)** &nbsp;&middot;&nbsp; **[support@brainwires.net](mailto:support@brainwires.net)**
+
 </div>
