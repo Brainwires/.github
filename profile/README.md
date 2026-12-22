@@ -26,7 +26,7 @@
 
 ### [ReachMyDevice](https://reachmy.dev) — Hosted E2EE Remote Desktop &amp; KVM-over-IP
 
-Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access). Install a lightweight host agent on macOS or Linux and connect from the native GPU viewer or a no-install browser viewer with WebAuthn passkeys.
+Powered by open-source [`rtci-access`](https://github.com/rtci-dev/rtci-access). Install a lightweight host agent on macOS or Linux and connect from the native GPU viewer or a no-install browser viewer with WebAuthn passkeys.
 
 - **End-to-end encrypted:** Media (`DTLS-SRTP`) and input/control (`SCTP`) are encrypted host-to-viewer; rendezvous and TURN relays only ever see ciphertext.
 - **Free direct P2P &amp; self-hostable:** Direct LAN/STUN sessions are always free, or self-host the open-source stack on your own VPS with Docker.
@@ -34,7 +34,7 @@ Powered by open-source [`rtci-access`](https://github.com/Brainwires/rtci-access
   - **Individual:** `$9/mo` (`$48 / 6-mo` or `$79/yr`) — 1 user, unlimited devices, 3 concurrent relayed sessions (5 on annual).
   - **Team / MSP:** `$49/mo` (`$264 / 6-mo` or `$468/yr`) — flat price for up to 10 seats, shared device fleet, 10 concurrent relays per member.
   - **Platform / OEM:** `$299+/mo` — embed white-label remote desktop &amp; KVM into robotics, kiosk, IoT, or SaaS products using offline HS256 JWTs (zero end-user PII stored on Brainwires servers).
-- **Managed &amp; BYOC RTC (`RTCI Cloud`):** Dedicated or Bring-Your-Own-Cloud TURN, SFU, WHIP/WHEP, and recording deployments in your VPC or on-prem hardware — including `aws-lc-fips` (FIPS 140-3) and CNSA 2.0 cipher-suite configurations. Contact [support@brainwires.net](mailto:support@brainwires.net).
+- **Managed &amp; BYOC RTC ([`cloud.rtci.dev`](https://cloud.rtci.dev)):** Dedicated or Bring-Your-Own-Cloud TURN, SFU, WHIP/WHEP, and recording deployments in your VPC or on-prem hardware — including `aws-lc-fips` (FIPS 140-3) and CNSA 2.0 cipher-suite configurations. Contact [support@brainwires.net](mailto:support@brainwires.net).
 
 ---
 
@@ -52,16 +52,16 @@ A fast, all-in-one tiling workspace for macOS and Linux ([qutty.org](https://qut
 
 ---
 
-## Real-Time Communications (`rtci` Ecosystem)
+## Real-Time Communications ([`rtci-dev`](https://github.com/rtci-dev) Organization)
 
 | Repository | Language | What It Does |
 | :--- | :---: | :--- |
-| **[rtci](https://github.com/Brainwires/rtci)** | Rust | Sans-I/O WebRTC implementation (`1.2`, MIT / Apache-2.0): ICE, DTLS 1.2/1.3 (hybrid PQ &amp; optional FIPS 140-3 via `aws-lc-fips`), SRTP/SFrame, SCTP, SFU, WHIP/WHEP, hardened TURN + optional Linux eBPF XDP offload, recording, ingest, and C11/C++17 FFI (`rtci-c`). See [rtci.dev](https://www.rtci.dev). |
-| **[rtci-access](https://github.com/Brainwires/rtci-access)** | Rust | Cross-platform, self-hostable E2EE remote desktop &amp; KVM-over-IP powering [reachmy.dev](https://reachmy.dev). |
-| **[rtci-live](https://github.com/Brainwires/rtci-live)** | Rust | Ultra-low-latency WHIP/WHEP live broadcasting, WebM/fMP4 recording, server-authoritative moderated chat, and SFrame-authenticated P2P CDN (`rtci-swarm`). |
-| **[rtci-chat](https://github.com/Brainwires/rtci-chat)** | Rust | Decentralized, censorship-resistant E2EE messaging &amp; WebRTC calls ([parol.social](https://parol.social)). |
-| **[rtci-host](https://github.com/Brainwires/rtci-host)** · **[rtci-ffi](https://github.com/Brainwires/rtci-ffi)** · **[rtci-ring](https://github.com/Brainwires/rtci-ring)** | Rust | Async socket/media host driver, dynamic FFI bindings for JS/native runtimes, and memory-zeroizing `ring` fork. |
-| **[rtci-chrome-ext](https://github.com/Brainwires/rtci-chrome-ext)** · **[chromium-rtci](https://github.com/Brainwires/chromium-rtci)** *(experimental)* | JS / Rust | Chrome MV3 extension and Chromium patch-overlay swapping `libwebrtc` for native `rtci` with head-to-head benchmarks. |
+| **[rtci](https://github.com/rtci-dev/rtci)** | Rust | Sans-I/O WebRTC implementation (`1.3`, MIT / Apache-2.0): ICE, DTLS 1.2/1.3 (hybrid PQ &amp; optional FIPS 140-3 via `aws-lc-fips`), SRTP/SFrame, SCTP, SFU, WHIP/WHEP, hardened TURN + optional Linux eBPF XDP offload, recording, ingest, and C11/C++17 FFI (`rtci-c`). See [rtci.dev](https://www.rtci.dev). |
+| **[rtci-access](https://github.com/rtci-dev/rtci-access)** | Rust | Cross-platform, self-hostable E2EE remote desktop &amp; KVM-over-IP powering [reachmy.dev](https://reachmy.dev). |
+| **[rtci-live](https://github.com/rtci-dev/rtci-live)** | Rust | Ultra-low-latency WHIP/WHEP live broadcasting, WebM/fMP4 recording, server-authoritative moderated chat, and SFrame-authenticated P2P CDN (`rtci-swarm`). |
+| **[rtci-chat](https://github.com/rtci-dev/rtci-chat)** | Rust | Decentralized, censorship-resistant E2EE messaging &amp; WebRTC calls ([parol.social](https://parol.social)). |
+| **[rtci-host](https://github.com/rtci-dev/rtci-host)** · **[rtci-ffi](https://github.com/rtci-dev/rtci-ffi)** · **[rtci-ring](https://github.com/rtci-dev/rtci-ring)** | Rust | Async socket/media host driver, dynamic FFI bindings for JS/native runtimes, and memory-zeroizing `ring` fork. |
+| **[rtci-chrome-ext](https://github.com/rtci-dev/rtci-chrome-ext)** · **[chromium-rtci](https://github.com/rtci-dev/chromium-rtci)** *(experimental)* | JS / Rust | Chrome MV3 extension and Chromium patch-overlay swapping `libwebrtc` for native `rtci` with head-to-head benchmarks. |
 
 ---
 
